@@ -20,7 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   neither. The strict validator rejects a rendered concept carrying any of
   them. The value stays in `structured`, so chunking `group_by` and grounding
   rules still read it. **Migration:** rename the field at the source; in
-  kbforge-sql, alias the column (`status AS product_status`).
+  kbforge-sql, alias the column (`status AS product_status`). A concept already
+  published keeps the key until its source changes. A kbforge-sql alias renames
+  a field in every document, so the next run proposes the whole source again
+  (`chunking` keeps that review in parts).
 - kbforge-sql: `facets: [status]` (or `superseded_by`, `resource`) is rejected
   at config time, and the message says to alias the column. The README
   examples alias `status`.
