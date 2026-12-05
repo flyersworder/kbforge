@@ -34,13 +34,14 @@ system: products                 # per-instance identity; prefixes every doc_id
 url_env: DENODO_URL              # env var NAME: denodo://kb_reader@host:9996/product_vdb
 password_env: DENODO_PASSWORD    # optional env var NAME; injected via URL.set()
 query: |
-  SELECT product_id, product_name, family, status, description, last_refreshed
+  SELECT product_id, product_name, family, status AS product_status,
+         description, last_refreshed
   FROM   iv_product
   WHERE  app_id = 'EV-TRACTION'
 id: [product_id]                 # one or more columns -> native_id
 title: product_name
 text: description                # optional free-text column, placed verbatim
-facets: [family, status]         # scalar columns -> filterable frontmatter
+facets: [family, product_status] # scalar columns -> filterable frontmatter
 exclude: [last_refreshed]        # volatile columns, dropped before hashing
 type: product                    # OKF `type` for every concept; default "concept"
 url_template: https://portal.example/products/{product_id}   # optional; {column} fields, id columns only
@@ -71,6 +72,12 @@ group:
   heading: Products              # optional; defaults to the source `system`
 ```
 
+A facet cannot take the name of an OKF key kbforge does not emit -- `status`, `resource`,
+`superseded_by`, `verified`, `stale_after`, `usage_window` -- because consumers act on
+those keys: OKF v0.3 reads a `status` other than `draft`, `stable` or `deprecated` as "not
+current" and hides the concept. Alias the column instead, as `status AS product_status`
+does above; the config check refuses the bare name.
+
 Columns outside `id` and `group.children` must be constant across an entity's rows; a
 grouped entity whose rows disagree on one is a fetch error naming the id and the column.
 
@@ -82,11 +89,11 @@ kbforge run --connector sql \
   --set system=products \
   --set url_env=DENODO_URL \
   --set password_env=DENODO_PASSWORD \
-  --set 'query=SELECT product_id, product_name, family, status, description, last_refreshed FROM iv_product' \
+  --set 'query=SELECT product_id, product_name, family, status AS product_status, description, last_refreshed FROM iv_product' \
   --set 'id=[product_id]' \
   --set title=product_name \
   --set text=description \
-  --set 'facets=[family, status]' \
+  --set 'facets=[family, product_status]' \
   --set 'exclude=[last_refreshed]' \
   --set type=product \
   --mirror .kbforge/mirror --out .kbforge/out --state .kbforge/state

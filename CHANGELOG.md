@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- A source field named `status`, `superseded_by` or `resource` no longer ships
+  as that OKF key, joining `verified`, `stale_after` and `usage_window`. OKF
+  v0.3 §5.4 reads a `status` outside `draft`, `stable` and `deprecated` as not
+  current, so a source's own status column (a product's `active`) hid the
+  concept from consumers that filter to current knowledge. A source's status
+  describes the thing, not the knowledge, so even a matching value made the
+  wrong claim. `superseded_by` (new in v0.3) redirects readers to another
+  concept, and `resource` names the asset a concept describes; kbforge emits
+  neither. The strict validator rejects a rendered concept carrying any of
+  them. The value stays in `structured`, so chunking `group_by` and grounding
+  rules still read it. **Migration:** rename the field at the source; in
+  kbforge-sql, alias the column (`status AS product_status`).
+- kbforge-sql: `facets: [status]` (or `superseded_by`, `resource`) is rejected
+  at config time, and the message says to alias the column. The README
+  examples alias `status`.
+
 ## [0.15.1] - 2026-10-29
 
 ### Fixed

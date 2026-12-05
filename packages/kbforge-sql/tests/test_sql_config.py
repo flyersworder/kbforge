@@ -112,6 +112,7 @@ def test_a_facet_named_like_a_reserved_okf_key_is_rejected(key):
     problems = problems_for(_cfg(facets=["family", key]))
     assert any(
         p.startswith(f"config 'facets' must not use OKF-owned key(s) [{key!r}]")
+        and p.endswith(f"alias the column in 'query' instead (`{key} AS <name>`)")
         for p in problems
     ), problems
 
