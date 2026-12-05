@@ -46,15 +46,21 @@ ERRORS = frozenset(
     }
 )
 """The problems that make a bundle non-conformant (§11.1): frontmatter that is
-not a YAML mapping, and a reserved file that breaks §8 or §9. `check` fails on
-these. Every other problem is a warning: §11.2 has the consumer keep the value,
-or ignore the entry, and carry on."""
+not a YAML mapping, and frontmatter in a reserved file where §8/§9 forbid it.
+`check` fails on these; it does not check the rest of §8/§9 (date headings,
+index sections). Every other problem is a warning: §11.2 has the consumer keep
+the value, or ignore the entry, and carry on."""
 
 # Path fields (§6.2) outside `sources`: a value, or a mapping holding `resource`.
 _PATH_FIELDS = ("resource", "superseded_by", "computation")
 _RESOURCE_HOLDERS = ("executor", "attester")
 
 _FULL_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+# RFC 3339 `date-time`, with the offset optional so that a missing one is
+# reported as such (naive-timestamp) rather than as an unreadable value.
+_DATE_TIME = re.compile(
+    r"^\d{4}-\d{2}-\d{2}[Tt ]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-]\d{2}:\d{2})?$"
+)
 
 
 @dataclass(frozen=True)
@@ -158,7 +164,10 @@ def timestamp(at: object, key: str, problems: list[Problem]) -> datetime | None:
         return datetime(day.year, day.month, day.day, tzinfo=UTC)
     else:
         try:
-            parsed = datetime.fromisoformat(str(at).strip())
+            text = str(at).strip()
+            if not _DATE_TIME.match(text):
+                raise ValueError(text)
+            parsed = datetime.fromisoformat(text)
         except (TypeError, ValueError):
             problems.append(
                 Problem("bad-timestamp", f"{key!r} {at!r} is not an RFC 3339 timestamp")

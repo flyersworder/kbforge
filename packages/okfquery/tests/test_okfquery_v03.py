@@ -152,3 +152,53 @@ def test_nothing_outside_the_bundle_root_is_read(tmp_path):
     os.symlink(outside / "o.md", bundle / "file-link.md")
     os.symlink(outside, bundle / "dir-link")
     assert _all("select path from concepts", bundle) == [("in.md",)]
+
+
+# --- whole-branch review findings -------------------------------------------
+
+
+def test_the_links_key_is_a_raw_path_not_a_uri_reference(tmp_path):
+    """kbforge writes `links` entries unencoded (its `## Related` section is
+    what percent-encodes them), so a `#` or `%` in a concept path is part of
+    the path, not a fragment or an escape."""
+    for slug in ("C# tips", "100%25 done"):
+        d = tmp_path / "concepts" / slug
+        d.mkdir(parents=True)
+        (d / "overview.md").write_text("---\ntype: c\n---\n")
+    (tmp_path / "a.md").write_text(
+        "---\ntype: c\nlinks:\n  - 'concepts/C# tips/overview.md'\n"
+        "  - 'concepts/100%25 done/overview.md'\n---\n"
+    )
+    rows = _all("select resolved from links where via = 'links' order by 1", tmp_path)
+    assert rows == [
+        ("concepts/100%25 done/overview.md",),
+        ("concepts/C# tips/overview.md",),
+    ]
+
+
+def test_a_dangling_symlink_is_skipped_not_a_crash(tmp_path):
+    (tmp_path / "in.md").write_text("---\ntype: c\n---\n")
+    os.symlink(tmp_path / "missing.md", tmp_path / "dangling.md")
+    assert _all("select path from concepts", tmp_path) == [("in.md",)]
+
+
+def test_check_on_a_directory_with_no_concepts_is_not_an_all_clear_even_with_warnings(
+    tmp_path, capsys
+):
+    (tmp_path / "page.md").write_text("---\ntitle: x\n---\n")
+    assert main(["check", "--bundle", str(tmp_path)]) == 2
+    assert "no concepts found" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "at",
+    ["'20260630T140000Z'", "'2026-W26-1T00:00:00Z'", "'2026-06-30T14:00Z'", "20260630"],
+)
+def test_a_timestamp_outside_rfc_3339_is_a_warning_and_no_value(tmp_path, at):
+    # §5: "No other form is valid", however much fromisoformat would accept.
+    (tmp_path / "a.md").write_text(
+        f"---\ntype: c\ngenerated: {{by: x/1, at: {at}}}\n---\n"
+    )
+    con = load(tmp_path)
+    assert con.execute("select generated_at from concepts").fetchone() == (None,)
+    assert con.execute("select kind from problems").fetchall() == [("bad-timestamp",)]

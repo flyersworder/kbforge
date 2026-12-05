@@ -156,14 +156,15 @@ def _check(con: duckdb.DuckDBPyConnection, bundle: str) -> int:
         "select path, severity, kind, detail from problems "
         "order by severity, path, kind, detail"
     ).fetchall()
-    if not rows and _no_concepts(con):
-        print(f"no concepts found under {bundle}", file=sys.stderr)
-        return 2
     for path, severity, kind, detail in rows:
         print(f"{path}: {severity}: {kind}: {detail}", file=sys.stderr)
-    errors = sum(1 for _, severity, _, _ in rows if severity == "error")
-    if errors:
+    if any(severity == "error" for _, severity, _, _ in rows):
         return 1
+    if _no_concepts(con):
+        # Warnings alone on a path holding no concept are the wrong-path case,
+        # not an all-clear: a docs folder of typeless pages looks exactly so.
+        print(f"no concepts found under {bundle}", file=sys.stderr)
+        return 2
     print(f"no errors, {len(rows)} warning(s)" if rows else "no problems")
     return 0
 
@@ -187,7 +188,9 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("schema", help="print the DDL")
 
     check = sub.add_parser(
-        "check", help="exit 1 if the bundle is not OKF-conformant; warnings pass"
+        "check",
+        help="exit 1 on OKF non-conformance (unreadable frontmatter, frontmatter "
+        "in a reserved file); warnings pass",
     )
     bundle_args(check)
 

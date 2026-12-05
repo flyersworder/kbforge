@@ -355,7 +355,12 @@ def test_matching_tags_pass():
      "usage_window: {from: 2026-06-01, to: 2026-06-30}\n",
      "status: active\n",
      "superseded_by: /concepts/y/overview.md\n",
-     "resource: https://example.com/orders\n"],
+     "resource: https://example.com/orders\n",
+     "computation: /computations/x.md\n",
+     "runtime: bigquery\n",
+     "parameters: [{name: year, type: integer}]\n",
+     "executor: {resource: /references/run.md}\n",
+     "attester: {resource: /references/check.py}\n"],
 )  # fmt: skip
 def test_an_okf_key_kbforge_never_emits_is_reported(line):
     """kbforge emits none of these OKF keys (see

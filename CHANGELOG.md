@@ -9,22 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- A source field named `status`, `superseded_by` or `resource` no longer ships
-  as that OKF key, joining `verified`, `stale_after` and `usage_window`. OKF
+- A source field named `status`, `superseded_by`, `resource`, or one of the
+  Attested Computation keys (`computation`, `runtime`, `parameters`,
+  `executor`, `attester`) no longer ships as that OKF key, joining `verified`,
+  `stale_after` and `usage_window`. OKF
   v0.3 §5.4 reads a `status` outside `draft`, `stable` and `deprecated` as not
   current, so a source's own status column (a product's `active`) hid the
   concept from consumers that filter to current knowledge. A source's status
   describes the thing, not the knowledge, so even a matching value made the
   wrong claim. `superseded_by` (new in v0.3) redirects readers to another
-  concept, and `resource` names the asset a concept describes; kbforge emits
-  neither. The strict validator rejects a rendered concept carrying any of
+  concept, `resource` names the asset a concept describes, and the §10 keys
+  make a concept read as an attested computation (`computation` is a path field
+  readers follow); kbforge emits none of them. The strict validator rejects a rendered concept carrying any of
   them. The value stays in `structured`, so chunking `group_by` and grounding
   rules still read it. **Migration:** rename the field at the source; in
   kbforge-sql, alias the column (`status AS product_status`). A concept already
   published keeps the key until its source changes. A kbforge-sql alias renames
   a field in every document, so the next run proposes the whole source again
   (`chunking` keeps that review in parts).
-- kbforge-sql: `facets: [status]` (or `superseded_by`, `resource`) is rejected
+- kbforge-sql: `facets: [status]` (or any key above) is rejected
   at config time, and the message says to alias the column. The README
   examples alias `status`.
 - kbforge-okfquery reads any OKF v0.3 bundle, not only kbforge's. Before, it
@@ -51,7 +54,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `okfquery index` keeps the root `index.md` frontmatter (OKF v0.3 §8.1
     bundle metadata) byte for byte, `--force` included.
   - `--bundle` must be a directory; `check` and `index` exit 2 on one holding
-    no concepts, the guard the `concepts/` check used to be.
+    no concepts, the guard the `concepts/` check used to be. `check` exits 1
+    first if it found an error.
+  - Timestamps must be RFC 3339 (§5); other ISO 8601 forms that Python would
+    accept are a `bad-timestamp` warning with no value.
   - New dependency: `markdown-it-py`.
 
 ## [0.15.1] - 2026-10-29

@@ -129,6 +129,29 @@ def test_force_replaces_a_hand_written_body_but_keeps_its_frontmatter(bundle):
     assert text.startswith(META + MARKER + "\n") and "curated" not in text
 
 
+def test_a_metadata_only_root_index_is_indexed_without_force(bundle):
+    # §8.1: producers SHOULD put a root index.md with okf_version in a bundle.
+    # A file holding only that has no hand-written listing to lose.
+    (bundle / "index.md").write_text(META, "utf-8")
+    assert write_index(bundle) is True
+    assert (bundle / "index.md").read_text("utf-8").startswith(META + MARKER)
+
+
+def test_a_bom_before_the_frontmatter_is_kept_too(bundle):
+    (bundle / "index.md").write_text("\ufeff" + META, "utf-8")
+    assert write_index(bundle) is True
+    text = (bundle / "index.md").read_text("utf-8")
+    assert text.startswith("\ufeff" + META + MARKER), text[:80]
+
+
+def test_crlf_frontmatter_is_kept_byte_for_byte(bundle):
+    meta = META.replace("\n", "\r\n").encode()
+    (bundle / "index.md").write_bytes(meta)
+    assert write_index(bundle) is True
+    assert (bundle / "index.md").read_bytes().startswith(meta + MARKER.encode())
+    assert write_index(bundle) is False
+
+
 def test_the_root_index_is_never_a_concept_even_with_a_type(bundle):
     # §3.1: whatever frontmatter it contains.
     (bundle / "index.md").write_text("---\ntype: concept\n---\n# hi\n", "utf-8")

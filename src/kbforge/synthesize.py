@@ -42,14 +42,29 @@ OKF_OWNED = frozenset(
 # `stale_after` decides freshness, `status` outside draft|stable|deprecated
 # means "not current" under v0.3 §5.4, so a product's `status: active` hid the
 # concept from current-knowledge filters, `superseded_by` redirects readers to
-# another concept, and `resource` names the asset the concept describes. A
+# another concept, `resource` and `computation` are path fields readers follow
+# (§6.2), the other §10 keys make a concept read as an Attested Computation, and
+# `resource` names the asset the concept describes. A
 # source's status is a fact about the thing, not about the knowledge -- even a
 # matching `deprecated` would make the wrong claim. Dropped like an owned key,
 # and `validate` refuses them on the rendered file. A source keeps the value
 # under another name (kbforge-sql: alias the column) and in `structured`, where
 # chunking `group_by` and grounding rules read it.
 OKF_RESERVED = frozenset(
-    {"verified", "stale_after", "usage_window", "status", "superseded_by", "resource"}
+    {
+        "verified",
+        "stale_after",
+        "usage_window",
+        "status",
+        "superseded_by",
+        "resource",
+        # §10, Attested Computation
+        "runtime",
+        "parameters",
+        "computation",
+        "executor",
+        "attester",
+    }
 )
 
 # OKF §7 actor for the stub synthesizer. The LLM synthesizer overrides it with

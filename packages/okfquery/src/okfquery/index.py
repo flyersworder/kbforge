@@ -35,12 +35,13 @@ class HandWrittenIndexError(Exception):
 def _head(text: str) -> tuple[str, str]:
     """(frontmatter block, the rest). The block is the opening `---` line through
     the closing one, as written; "" when the file opens no complete block."""
-    lines = text.splitlines(keepends=True)
+    bom = "\ufeff" if text.startswith("\ufeff") else ""  # as `parse.split` reads it
+    lines = text.removeprefix(bom).splitlines(keepends=True)
     if not lines or lines[0].rstrip("\r\n") != "---":
         return "", text
     for i, line in enumerate(lines[1:], start=1):
         if line.rstrip("\r\n") == "---":
-            head = "".join(lines[: i + 1])
+            head = bom + "".join(lines[: i + 1])
             return (head if head.endswith("\n") else head + "\n"), "".join(
                 lines[i + 1 :]
             )
@@ -48,8 +49,12 @@ def _head(text: str) -> tuple[str, str]:
 
 
 def _existing(bundle: Path) -> str | None:
+    """The file as it is on disk: `newline=""`, so a CRLF block stays CRLF."""
     target = bundle / INDEX
-    return target.read_text("utf-8", errors="replace") if target.exists() else None
+    if not target.exists():
+        return None
+    with target.open(encoding="utf-8", errors="replace", newline="") as f:
+        return f.read()
 
 
 def _link_text(text: str) -> str:
@@ -172,15 +177,20 @@ def write_index(bundle: Path, group_by: str | None = None, force: bool = False) 
     text = _composed(bundle, current, group_by)
     if current == text:
         return False
-    target.write_text(text, "utf-8")
+    target.write_text(text, "utf-8", newline="")
     return True
 
 
 def is_generated(bundle: Path) -> bool:
     """False for a hand-written `index.md`, which `write_index` refuses. The
-    marker opens the listing, after any frontmatter."""
+    marker opens the listing, after any frontmatter. A file that is only
+    frontmatter -- bundle metadata, as §8.1 asks producers to write -- has no
+    listing to lose, so okfquery may write one."""
     current = _existing(bundle)
-    return current is None or _head(current)[1].startswith(MARKER)
+    if current is None:
+        return True
+    rest = _head(current)[1]
+    return rest.startswith(MARKER) or not rest.strip()
 
 
 def is_current(bundle: Path, group_by: str | None = None) -> bool:

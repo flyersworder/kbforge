@@ -73,7 +73,8 @@ group:
 ```
 
 A facet cannot take the name of an OKF key kbforge does not emit -- `status`, `resource`,
-`superseded_by`, `verified`, `stale_after`, `usage_window` -- because consumers act on
+`superseded_by`, `verified`, `stale_after`, `usage_window`, or an Attested Computation key
+(`computation`, `runtime`, `parameters`, `executor`, `attester`) -- because consumers act on
 those keys: OKF v0.3 reads a `status` other than `draft`, `stable` or `deprecated` as "not
 current" and hides the concept. Alias the column instead, as `status AS product_status`
 does above; the config check refuses the bare name.

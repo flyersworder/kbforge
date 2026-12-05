@@ -18,8 +18,11 @@ okfquery shell --bundle path/to/bundle
 `query` runs one SQL statement and prints the result (`--format table|json|csv`).
 `shell` writes a temporary `.duckdb` file, opens the `duckdb` CLI on it, and
 deletes the file when the shell exits. `check` lists every problem and exits 1
-only when the bundle is not OKF-conformant (§11.1: frontmatter that is not a
-YAML mapping, or a reserved file that breaks §8/§9); warnings print but pass.
+on OKF non-conformance it can see (§11.1): frontmatter that is not a YAML
+mapping, and frontmatter in a reserved file where §8/§9 forbid it (`log.md`, an
+`index.md` below the root). It does not parse `log.md` date headings or
+`index.md` sections. Warnings print but pass; a path holding no concept at all
+exits 2.
 
 **What it reads as a concept** is OKF §3.2's rule, anywhere under `--bundle`: a
 `.md` file whose frontmatter has a non-empty `type`. A `README.md` without

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import posixpath
 from pathlib import Path
 
 import duckdb
@@ -52,7 +53,10 @@ def scan(bundle: Path) -> list[Path]:
             if name.startswith(".") or not name.endswith(".md"):
                 continue
             file = Path(directory) / name
-            if file.is_symlink() and not file.resolve().is_relative_to(root):
+            # A dangling link is not a file; one that leaves the root is not ours.
+            if not file.is_file() or (
+                file.is_symlink() and not file.resolve().is_relative_to(root)
+            ):
                 continue
             found.append(file)
     return sorted(found)
@@ -88,6 +92,14 @@ def _v02_or_earlier(okf_version: object) -> bool:
     return (major, minor) <= (0, 2)
 
 
+def _kbforge_link(target: str) -> str | None:
+    """kbforge's `links` key: a bundle path from the root, written raw. Not a
+    URI reference -- kbforge percent-encodes only in the `## Related` body
+    section -- so a `#`, `?` or `%` is part of the path, never cut or decoded."""
+    joined = posixpath.normpath(target.removeprefix("./").lstrip("/"))
+    return None if joined == ".." or joined.startswith("../") else joined
+
+
 def _link_rows(
     path: str, concept: Concept, concepts: set[str], fallback: bool
 ) -> set[tuple[str, str, str | None, str]]:
@@ -104,15 +116,7 @@ def _link_rows(
         if not target.startswith("#"):  # a place in this file, not a link
             rows.add((path, target, resolve(path, target), "body"))
     for target in concept.links:
-        bare = target.removeprefix("./").lstrip("/")
-        rows.add(
-            (
-                path,
-                target,
-                None if is_external(target) else resolve(path, "/" + bare),
-                "links",
-            )
-        )
+        rows.add((path, target, _kbforge_link(target), "links"))
     for via, value in concept.path_fields:
         resolved = resolve(path, value)
         if resolved not in concepts and fallback and not value.startswith("/"):

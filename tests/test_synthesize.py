@@ -185,7 +185,16 @@ def test_a_shadowing_attempt_still_passes_the_gate():
 
 @pytest.mark.parametrize(
     "key",
-    ["verified", "stale_after", "usage_window", "status", "superseded_by", "resource"],
+    [
+        "verified",
+        "stale_after",
+        "usage_window",
+        "status",
+        "superseded_by",
+        "resource",
+        "computation",
+        "runtime",
+    ],
 )
 def test_a_source_field_never_ships_as_an_okf_key_kbforge_does_not_emit(key):
     """OKF defines these keys and kbforge emits none of them, so a source field

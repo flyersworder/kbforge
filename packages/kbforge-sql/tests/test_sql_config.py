@@ -105,7 +105,9 @@ def test_a_facet_named_like_an_okf_key_is_rejected():
     )
 
 
-@pytest.mark.parametrize("key", ["stale_after", "status", "superseded_by", "resource"])
+@pytest.mark.parametrize(
+    "key", ["stale_after", "status", "superseded_by", "resource", "computation"]
+)
 def test_a_facet_named_like_a_reserved_okf_key_is_rejected(key):
     # The emitter drops these like an owned key, so the config must refuse
     # them for the same reason: the facet would silently never appear.
