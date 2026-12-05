@@ -1556,8 +1556,8 @@ in order. kbforge still never merges.
 - System-qualified bundle paths (#42). They fix path collisions, not the
   merge-order window; links resolve by `doc_id` and render through
   `concept_path`, so they follow that change unchanged.
-- Bundle-absolute paths in frontmatter `links`, to match the body; needs
-  okfquery to accept both forms first.
+- Bundle-absolute paths in frontmatter `links`, to match the body. okfquery
+  reads both forms since kbforge-okfquery 0.4.0.
 - Relations from source data (e.g. a `relations` column in kbforge-sql):
   connector work, separate.
 - Link-only rebuilds without re-synthesis under `llm`: re-render the frame

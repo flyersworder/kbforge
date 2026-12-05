@@ -27,6 +27,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - kbforge-sql: `facets: [status]` (or `superseded_by`, `resource`) is rejected
   at config time, and the message says to alias the column. The README
   examples alias `status`.
+- kbforge-okfquery reads any OKF v0.3 bundle, not only kbforge's. Before, it
+  refused OKF's own example bundles (`no concepts/ directory`) and built its
+  link graph from kbforge's `links` key alone.
+  - Concepts are found anywhere under `--bundle` by OKF §3.2: a `.md` with
+    frontmatter and a non-empty `type`. `index.md` and `log.md` are never
+    concepts (§3.1), names starting with `.` are skipped, and nothing a symlink
+    leads outside the bundle is read. Only `type` is required.
+  - `links` gains `resolved` (the bundle path a target names under §6, `/` from
+    the root and anything else from the file's directory; NULL outside the
+    bundle) and `via`. Rows come from CommonMark body links, kbforge's `links`
+    key, and path fields that resolve to a concept, with §12.1's root fallback
+    for bundles declaring 0.2 or no version. `related` reads `resolved`.
+  - `problems` gains `severity`. `check` exits 1 only on §11.1
+    non-conformance (frontmatter that is not a YAML mapping, a reserved file
+    with frontmatter below the root or in `log.md`) and prints warnings
+    without failing. A missing `title`, `description`, `generated` or
+    `sources` is no longer a problem, and a file whose frontmatter cannot be
+    read is an error row instead of a concept row of NULLs.
+  - One `sources` entry as a bare mapping is a list of one; an entry without
+    `resource` and a `generated` without `by` are ignored with a warning;
+    date-only timestamps are the start of that day in UTC.
+  - `okfquery index` keeps the root `index.md` frontmatter (OKF v0.3 §8.1
+    bundle metadata) byte for byte, `--force` included.
+  - `--bundle` must be a directory; `check` and `index` exit 2 on one holding
+    no concepts, the guard the `concepts/` check used to be.
+  - New dependency: `markdown-it-py`.
 
 ## [0.15.1] - 2026-10-29
 
