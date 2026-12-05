@@ -36,13 +36,21 @@ OKF_OWNED = frozenset(
     {"type", "title", "description", "generated", "sources", "links", "tags"}
 )
 
-# OKF v0.2 keys kbforge does not emit yet (design/2026-08-08-okf-02-deferred-
+# OKF keys kbforge does not emit (design/2026-08-08-okf-02-deferred-
 # decisions.md). Without a writer of its own, a facet would be the only one, and
-# consumers act on these: `verified` sets the §5.3 trust tier, and a date-only
-# timestamp is non-conformant (§5). Dropped like an owned key, and `validate`
-# refuses them on the rendered file. `status` is left out on purpose: it is a
-# common source column, and §5.4 gives an unknown value no meaning to act on.
-OKF_RESERVED = frozenset({"verified", "stale_after", "usage_window"})
+# consumers act on every one of these: `verified` sets the §5.3 trust tier,
+# `stale_after` decides freshness, `status` outside draft|stable|deprecated
+# means "not current" under v0.3 §5.4, so a product's `status: active` hid the
+# concept from current-knowledge filters, `superseded_by` redirects readers to
+# another concept, and `resource` names the asset the concept describes. A
+# source's status is a fact about the thing, not about the knowledge -- even a
+# matching `deprecated` would make the wrong claim. Dropped like an owned key,
+# and `validate` refuses them on the rendered file. A source keeps the value
+# under another name (kbforge-sql: alias the column) and in `structured`, where
+# chunking `group_by` and grounding rules read it.
+OKF_RESERVED = frozenset(
+    {"verified", "stale_after", "usage_window", "status", "superseded_by", "resource"}
+)
 
 # OKF §7 actor for the stub synthesizer. The LLM synthesizer overrides it with
 # the model, matching the spec's own `reference_agent/gemini-2.5-pro` example

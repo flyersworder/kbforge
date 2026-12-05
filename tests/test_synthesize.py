@@ -183,13 +183,19 @@ def test_a_shadowing_attempt_still_passes_the_gate():
     assert run_validators(change) == []
 
 
-@pytest.mark.parametrize("key", ["verified", "stale_after", "usage_window"])
+@pytest.mark.parametrize(
+    "key",
+    ["verified", "stale_after", "usage_window", "status", "superseded_by", "resource"],
+)
 def test_a_source_field_never_ships_as_an_okf_key_kbforge_does_not_emit(key):
-    """OKF v0.2 defines these keys and kbforge emits none of them, so a source
-    field with the name would be the only writer: a SQL `date` column named
-    `stale_after` shipped `stale_after: '2026-09-23'`, a date-only value §5 no
-    longer allows, and a `verified` column would set the trust tier. Dropped,
-    like an OKF-owned key, and the concept still passes the gate."""
+    """OKF defines these keys and kbforge emits none of them, so a source field
+    with the name would be the only writer, and consumers act on each: a
+    `verified` column would set the trust tier, a SQL `date` column named
+    `stale_after` shipped a date-only value, a product's `status: active` is
+    outside the v0.3 §5.4 vocabulary so filters hide the concept as not current,
+    `superseded_by` redirects readers to another concept, and `resource` claims
+    the concept's underlying asset. Dropped, like an OKF-owned key, and the
+    concept still passes the gate."""
     from kbforge.validate import run_validators
 
     doc = _doc("local_files:apps/x.md", structured={key: "2026-09-23", "env": "prod"})

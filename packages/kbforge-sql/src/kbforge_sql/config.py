@@ -137,7 +137,8 @@ def problems_for(config: dict) -> list[str]:
     if owned := sorted(set(cfg.facets) & ((OKF_OWNED - {"tags"}) | OKF_RESERVED)):
         problems.append(
             f"config 'facets' must not use OKF-owned key(s) {owned}: the emitter "
-            "drops them, so the facet would silently never appear"
+            "drops them, so the facet would silently never appear; alias the "
+            f"column in 'query' instead (`{owned[0]} AS <name>`)"
         )
 
     if cfg.group is not None:

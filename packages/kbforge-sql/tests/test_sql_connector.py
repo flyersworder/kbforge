@@ -28,7 +28,11 @@ def test_a_flat_source_yields_one_document_per_row(tmp_path, monkeypatch):
     assert sorted(docs) == ["products:IMC300", "products:TLE9", "products:XDP1"]
     doc = docs["products:IMC300"]
     assert doc.title == "IMC300 motor controller"
-    assert doc.structured == {"family": "MOTIX", "status": "active", "type": "product"}
+    assert doc.structured == {
+        "family": "MOTIX",
+        "product_status": "active",
+        "type": "product",
+    }
     assert doc.anchor.url == "https://portal.example/products/IMC300"
     assert doc.text == (
         "Motor controller for EV pumps.\n"
@@ -36,7 +40,7 @@ def test_a_flat_source_yields_one_document_per_row(tmp_path, monkeypatch):
         "## Attributes\n"
         "- **product_id:** IMC300\n"
         "- **family:** MOTIX\n"
-        "- **status:** active"
+        "- **product_status:** active"
     )
     assert "last_refreshed" not in doc.text
     assert_fetch_contract(list(docs.values()), complete=True)
@@ -55,10 +59,10 @@ def test_a_tags_facet_ships_as_the_concept_top_level_tags(tmp_path, monkeypatch)
     make_db(tmp_path, monkeypatch)
     cfg = flat_cfg(
         query=(
-            "SELECT product_id, product_name, family AS tags, status, "
-            "description, last_refreshed FROM product"
+            "SELECT product_id, product_name, family AS tags, "
+            "status AS product_status, description, last_refreshed FROM product"
         ),
-        facets=["tags", "status"],
+        facets=["tags", "product_status"],
     )
     _, docs = _docs(cfg)
     doc = docs["products:IMC300"]
@@ -263,8 +267,8 @@ def test_the_query_cannot_write(tmp_path, monkeypatch):
     cfg = flat_cfg(
         query=(
             "INSERT INTO product VALUES ('NEW', 'n', 'f', 's', 'd', 'x') "
-            "RETURNING product_id, product_name, family, status, description, "
-            "last_refreshed"
+            "RETURNING product_id, product_name, family, status AS product_status, "
+            "description, last_refreshed"
         )
     )
     CONNECTOR.kbforge_fetch(cfg, None)
