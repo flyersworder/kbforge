@@ -28,16 +28,26 @@ from okfquery.schema import SCHEMA_SQL
 
 
 def _bundle_missing(bundle: str) -> bool:
-    """True when `bundle` has no `concepts/` directory to scan.
+    """True when `bundle` is not a directory: the path is wrong.
 
-    `load()` must keep answering an empty bundle (no .md files under an
-    existing `concepts/`) rather than erroring -- that is a real, if boring,
-    OKF bundle. A *missing* `concepts/` is different: it means the path is
-    wrong, and `scan()` silently returning `[]` for it would make `check`
-    report "no problems" and exit 0 against a bundle that was never loaded at
-    all. That is a CLI-level concern, not `load()`'s, so it is caught here.
-    """
-    return not (Path(bundle) / "concepts").is_dir()
+    `load()` must keep answering an empty bundle rather than erroring -- that
+    is a real, if boring, OKF bundle. A missing directory is different, and
+    `scan()` silently returning `[]` for it would make `check` report "no
+    problems" against a bundle that was never loaded at all. That is a
+    CLI-level concern, not `load()`'s, so it is caught here."""
+    return not Path(bundle).is_dir()
+
+
+def _missing(bundle: str) -> int:
+    print(f"no bundle directory at {bundle}", file=sys.stderr)
+    return 2
+
+
+def _no_concepts(con: duckdb.DuckDBPyConnection) -> bool:
+    """For the verbs whose answer would be a false all-clear on a wrong path:
+    any directory is a bundle now (OKF puts concepts anywhere, §3.2), so a path
+    that holds no concepts at all is reported, not checked or indexed."""
+    return con.execute("select count(*) from concepts").fetchone() == (0,)
 
 
 def _connect(args: argparse.Namespace) -> duckdb.DuckDBPyConnection:
@@ -62,8 +72,7 @@ def _emit(con: duckdb.DuckDBPyConnection, sql: str, fmt: str) -> None:
 
 def _shell(args: argparse.Namespace) -> int:
     if _bundle_missing(args.bundle):
-        print(f"no concepts/ directory under {args.bundle}", file=sys.stderr)
-        return 2
+        return _missing(args.bundle)
     # subprocess, NEVER exec. exec replaces this process, so the TemporaryDirectory
     # finalizer would never run and a database holding every concept body would
     # outlive the session -- quietly breaking the ephemeral guarantee the whole
@@ -91,8 +100,7 @@ def _shell(args: argparse.Namespace) -> int:
 
 def _index(args: argparse.Namespace) -> int:
     if _bundle_missing(args.bundle):
-        print(f"no concepts/ directory under {args.bundle}", file=sys.stderr)
-        return 2
+        return _missing(args.bundle)
     bundle = Path(args.bundle)
     try:
         return _index_in(bundle, args)
@@ -102,6 +110,9 @@ def _index(args: argparse.Namespace) -> int:
 
 
 def _index_in(bundle: Path, args: argparse.Namespace) -> int:
+    if _no_concepts(load(bundle)):
+        print(f"no concepts found under {bundle}; nothing to index", file=sys.stderr)
+        return 2
     if args.check:
         if not is_generated(bundle):
             # "stale; run okfquery index" would be advice that cannot work:
@@ -128,14 +139,32 @@ def _index_in(bundle: Path, args: argparse.Namespace) -> int:
 
 def _related(args: argparse.Namespace) -> int:
     if _bundle_missing(args.bundle):
-        print(f"no concepts/ directory under {args.bundle}", file=sys.stderr)
-        return 2
+        return _missing(args.bundle)
     by = [key.strip() for key in args.by.split(",") if key.strip()]
     try:
         print(render_related(Path(args.bundle), args.path, by, args.limit), end="")
     except ValueError as exc:
         print(exc, file=sys.stderr)
         return 2
+    return 0
+
+
+def _check(con: duckdb.DuckDBPyConnection, bundle: str) -> int:
+    """Exit 1 when the bundle is not OKF-conformant (§11.1); warnings print but
+    pass, because §11.2 has a consumer carry on past each of them."""
+    rows = con.execute(
+        "select path, severity, kind, detail from problems "
+        "order by severity, path, kind, detail"
+    ).fetchall()
+    if not rows and _no_concepts(con):
+        print(f"no concepts found under {bundle}", file=sys.stderr)
+        return 2
+    for path, severity, kind, detail in rows:
+        print(f"{path}: {severity}: {kind}: {detail}", file=sys.stderr)
+    errors = sum(1 for _, severity, _, _ in rows if severity == "error")
+    if errors:
+        return 1
+    print(f"no errors, {len(rows)} warning(s)" if rows else "no problems")
     return 0
 
 
@@ -157,7 +186,9 @@ def main(argv: list[str] | None = None) -> int:
 
     sub.add_parser("schema", help="print the DDL")
 
-    check = sub.add_parser("check", help="exit 1 if any file failed to parse")
+    check = sub.add_parser(
+        "check", help="exit 1 if the bundle is not OKF-conformant; warnings pass"
+    )
     bundle_args(check)
 
     index = sub.add_parser(
@@ -210,8 +241,7 @@ def main(argv: list[str] | None = None) -> int:
         return _related(args)
 
     if _bundle_missing(args.bundle):
-        print(f"no concepts/ directory under {args.bundle}", file=sys.stderr)
-        return 2
+        return _missing(args.bundle)
 
     try:
         con = _connect(args)
@@ -220,15 +250,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     if args.command == "check":
-        rows = con.execute(
-            "select path, kind, detail from problems order by path, kind"
-        ).fetchall()
-        if not rows:
-            print("no problems")
-            return 0
-        for path, kind, detail in rows:
-            print(f"{path}: {kind}: {detail}", file=sys.stderr)
-        return 1
+        return _check(con, args.bundle)
 
     try:
         _emit(con, args.sql, args.format)

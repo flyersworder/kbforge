@@ -29,6 +29,7 @@ dependencies = [
     # also does `SET timezone = 'UTC'`, but that's about rendering the same
     # value the same way on every machine, not about pytz being needed at all.
     "pytz>=2024.1",
+    "markdown-it-py>=3",
 ]
 
 [project.urls]

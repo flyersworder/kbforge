@@ -53,8 +53,24 @@ def test_check_passes_on_a_clean_bundle(capsys):
 def test_check_fails_and_lists_problems(capsys):
     assert main(["check", "--bundle", MESSY]) == 1
     err = capsys.readouterr().err
-    assert "badyaml/overview.md" in err
-    assert "invalid-yaml" in err
+    assert "concepts/badyaml/overview.md: error: invalid-yaml:" in err
+    assert "concepts/incomplete/overview.md: warning: bad-links:" in err
+
+
+def test_check_passes_with_only_warnings(capsys, tmp_path):
+    # §11.2: a consumer ignores a source entry without `resource` and carries
+    # on; the bundle stays conformant (§11.1), so `check` must not fail CI.
+    (tmp_path / "a.md").write_text("---\ntype: c\nsources: [{id: x}]\n---\n")
+    assert main(["check", "--bundle", str(tmp_path)]) == 0
+    out, err = capsys.readouterr()
+    assert "a.md: warning: bad-sources:" in err
+    assert "no errors, 1 warning(s)" in out
+
+
+def test_check_on_a_directory_without_concepts_is_not_an_all_clear(capsys, tmp_path):
+    (tmp_path / "README.md").write_text("# not a bundle\n", "utf-8")
+    assert main(["check", "--bundle", str(tmp_path)]) == 2
+    assert "no concepts found" in capsys.readouterr().err
 
 
 def test_empty_mirror_is_a_message_not_a_traceback(capsys, tmp_path):
@@ -66,9 +82,9 @@ def test_empty_mirror_is_a_message_not_a_traceback(capsys, tmp_path):
 
 
 def test_missing_bundle_is_a_message_not_a_silent_success(capsys, tmp_path):
-    # scan() returns [] for a bundle with no concepts/ dir, same as a genuinely
-    # empty one -- so `check` must reject the missing case itself, or it prints
-    # "no problems" and exits 0 for a bundle that was never loaded at all.
+    # scan() returns [] for a missing directory, same as a genuinely empty
+    # one -- so `check` must reject the missing case itself, or it prints "no
+    # problems" and exits 0 for a bundle that was never loaded at all.
     missing = tmp_path / "nonexistent"
     code = main(["check", "--bundle", str(missing)])
     assert code == 2

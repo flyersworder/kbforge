@@ -11,7 +11,7 @@ equal the originals, and the facets assertion in
 those constants gate, not just their identity.
 
 kbforge is a dev dependency only. Nothing under src/okfquery imports it, which is
-what makes "reads any OKF v0.2 bundle" true rather than aspirational."""
+what keeps "reads any OKF bundle" true rather than aspirational."""
 
 from __future__ import annotations
 
@@ -73,10 +73,25 @@ def test_rendered_concepts_are_all_present(tmp_path):
     on_disk = {
         p.relative_to(bundle).as_posix()
         for p in (bundle / "concepts").rglob("*.md")
-        if not is_reserved(p.name, p.read_text("utf-8"))
+        if not is_reserved(p.name)
     }
     loaded = {p for (p,) in con.execute("select path from concepts").fetchall()}
     assert loaded == on_disk
+
+
+def test_the_related_section_and_the_links_key_name_the_same_edges(tmp_path):
+    """kbforge writes each link twice: in its `links` key and as an OKF §6.1
+    body link in `## Related`, which validate binds together. Read through §6
+    resolution, the two must name the same concept -- or a reader using one and
+    a reader using the other see different graphs."""
+    con = load(_build_bundle(tmp_path))
+    edges = con.execute(
+        "select via, path, resolved from links where via in ('body', 'links') "
+        "and resolved in (select path from concepts) order by via, path, resolved"
+    ).fetchall()
+    by_via = {v: {(p, r) for w, p, r in edges if w == v} for v in ("body", "links")}
+    assert by_via["links"], "the bundle should carry a link (a.md relates to b.md)"
+    assert by_via["body"] == by_via["links"]
 
 
 def test_sources_ordinal_zero_is_the_owning_anchor(tmp_path):
