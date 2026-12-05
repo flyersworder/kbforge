@@ -99,6 +99,43 @@ def test_a_hand_written_index_is_not_overwritten_without_force(bundle):
     assert (bundle / "index.md").read_text("utf-8").startswith(MARKER)
 
 
+META = '---\nokf_version: "0.3"\ntitle: Payments   # keep me\nlicense: CC-BY-4.0\n---\n'
+
+
+def test_regenerating_keeps_the_root_frontmatter_byte_for_byte(bundle):
+    """OKF v0.3 §8.1: the bundle-root index.md MAY carry bundle metadata, and
+    a producer that regenerates it MUST keep that frontmatter. Byte for byte,
+    comment and spacing included (§4: do not re-serialize what you did not
+    change)."""
+    assert write_index(bundle) is True
+    generated = (bundle / "index.md").read_text("utf-8")
+    (bundle / "index.md").write_text(META + generated, "utf-8")
+    _concept(bundle, "new", type="runbook", title="New runbook")
+
+    assert write_index(bundle) is True
+    text = (bundle / "index.md").read_text("utf-8")
+    assert text.startswith(META + MARKER + "\n"), text
+    assert "(concepts/new/overview.md)" in text
+    assert write_index(bundle) is False, "an unchanged index must not be rewritten"
+    assert main(["index", "--bundle", str(bundle), "--check"]) == 0
+
+
+def test_force_replaces_a_hand_written_body_but_keeps_its_frontmatter(bundle):
+    (bundle / "index.md").write_text(META + "# My curated index\n", "utf-8")
+    with pytest.raises(HandWrittenIndexError):
+        write_index(bundle)
+    assert write_index(bundle, force=True) is True
+    text = (bundle / "index.md").read_text("utf-8")
+    assert text.startswith(META + MARKER + "\n") and "curated" not in text
+
+
+def test_the_root_index_is_never_a_concept_even_with_a_type(bundle):
+    # §3.1: whatever frontmatter it contains.
+    (bundle / "index.md").write_text("---\ntype: concept\n---\n# hi\n", "utf-8")
+    paths = [p for (p,) in load(bundle).execute("select path from concepts").fetchall()]
+    assert "index.md" not in paths
+
+
 def test_cli_writes_then_check_passes(bundle, capsys):
     assert main(["index", "--bundle", str(bundle)]) == 0
     assert "wrote" in capsys.readouterr().out
