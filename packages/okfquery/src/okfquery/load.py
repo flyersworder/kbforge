@@ -16,7 +16,7 @@ from pathlib import Path
 import duckdb
 
 from okfquery.links import is_external, resolve
-from okfquery.parse import RESERVED, Concept, Problem, load_mapping, parse, split
+from okfquery.parse import Concept, Problem, is_reserved, load_mapping, parse, split
 from okfquery.schema import SCHEMA_SQL
 
 ROOT_INDEX = "index.md"
@@ -168,7 +168,7 @@ def load(
     for file in scan(bundle):
         path = file.relative_to(bundle).as_posix()
         content = _read(file)
-        if file.name in RESERVED:
+        if is_reserved(file.name):
             found, issues = _reserved_problems(path, content)
             meta = found if path == ROOT_INDEX else meta
             problems.extend((path, p.kind, p.detail, p.severity) for p in issues)
