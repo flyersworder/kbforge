@@ -577,8 +577,11 @@ changed; the encoding stopped being private. Two families v0.2 adds — `verifie
 is `status: deprecated` (§5.4) in place of kbforge's hard delete; see
 [`design/2026-08-08-okf-02-deferred-decisions.md`](design/2026-08-08-okf-02-deferred-decisions.md).
 Not emitting them also means not letting a source emit them: `verified`,
-`stale_after` and `usage_window` are `OKF_RESERVED`, never facets, and the strict
-validator rejects a rendered concept that carries one.
+`stale_after`, `usage_window`, `status`, `superseded_by`, `resource` and the
+§10 Attested Computation keys are `OKF_RESERVED`, never facets, and the strict validator rejects a rendered concept
+that carries one. `status` joined when OKF v0.3 §5.4 made a value outside
+`draft | stable | deprecated` mean "not current": a source's own status column
+(a product's `active`) would hide the concept from current-knowledge filters.
 
 **What the runtime enforces vs. what the laws name.** The validators check what a
 `ProposedChange` can decide alone, so two of the four run at reduced strength. The
@@ -1553,8 +1556,8 @@ in order. kbforge still never merges.
 - System-qualified bundle paths (#42). They fix path collisions, not the
   merge-order window; links resolve by `doc_id` and render through
   `concept_path`, so they follow that change unchanged.
-- Bundle-absolute paths in frontmatter `links`, to match the body; needs
-  okfquery to accept both forms first.
+- Bundle-absolute paths in frontmatter `links`, to match the body. okfquery
+  reads both forms since kbforge-okfquery 0.4.0.
 - Relations from source data (e.g. a `relations` column in kbforge-sql):
   connector work, separate.
 - Link-only rebuilds without re-synthesis under `llm`: re-render the frame

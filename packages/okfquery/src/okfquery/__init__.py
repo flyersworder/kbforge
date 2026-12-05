@@ -1,4 +1,4 @@
-"""SQL over an OKF v0.2 bundle.
+"""SQL over any OKF bundle.
 
 `load()` returns a DuckDB connection, deliberately unwrapped: an OKF bundle is
 just a DuckDB database, and anything this package wrapped would be a worse

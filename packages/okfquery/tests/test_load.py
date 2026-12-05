@@ -51,42 +51,63 @@ def test_generated_at_column_type_is_timestamptz():
 
 
 def test_no_silent_drops_invariant():
-    # Nine .md files, two reserved-and-fenceless. Stating this over ALL
-    # scanned files would make it false and the mutation check meaningless.
+    """Every fenced `.md` file is either a concept row or has a problem row.
+
+    Nine files: two reserved and fenceless (not concepts, nothing wrong), one
+    with no fence at all (§3.2: silently not a concept), and six fenced. Of
+    those, two are concepts and four are errors. Stating this over all nine
+    would make it false and a mutation check meaningless."""
     files = list((MESSY / "concepts").rglob("*.md"))
     assert len(files) == 9
     con = load(MESSY)
-    assert con.execute("select count(*) from concepts").fetchone()[0] == 7
+    concepts = {p for (p,) in con.execute("select path from concepts").fetchall()}
+    assert concepts == {"concepts/ok/overview.md", "concepts/incomplete/overview.md"}
+    errors = {
+        p
+        for (p,) in con.execute(
+            "select distinct path from problems where severity = 'error'"
+        ).fetchall()
+    }
+    assert errors == {
+        "concepts/badyaml/overview.md",
+        "concepts/notmapping/overview.md",
+        "concepts/unterminated/overview.md",
+        "concepts/claims/index.md",
+    }
 
 
-def test_fenced_reserved_name_is_loaded_as_a_concept():
-    # The drift guard. If the reserved rule ever exempts index.md
-    # unconditionally, this row disappears and every count is quietly wrong.
+def test_a_fenced_reserved_file_is_an_error_and_never_a_concept():
+    # §3.1 / §11.2: a consumer MUST NOT treat index.md as a concept, whatever
+    # it holds. Below the bundle root it has no frontmatter (§8), so a fenced
+    # one makes the bundle non-conformant (§11.1).
     con = load(MESSY)
-    assert (
-        con.execute(
-            "select count(*) from concepts where path = 'concepts/claims/index.md'"
-        ).fetchone()[0]
-        == 1
-    )
+    assert con.execute(
+        "select count(*) from concepts where path = 'concepts/claims/index.md'"
+    ).fetchone() == (0,)
+    assert con.execute(
+        "select kind, severity from problems where path = 'concepts/claims/index.md'"
+    ).fetchall() == [("reserved-frontmatter", "error")]
 
 
 def test_fenceless_reserved_files_are_absent():
     con = load(MESSY)
     rows = con.execute(
-        "select count(*) from concepts where path in "
-        "('concepts/index.md', 'concepts/log.md')"
-    ).fetchone()[0]
-    assert rows == 0
-
-
-def test_broken_file_still_gets_a_concept_row_with_nulls():
-    con = load(MESSY)
-    row = con.execute(
-        "select type, title, generated_at from concepts "
-        "where path = 'concepts/badyaml/overview.md'"
+        "select (select count(*) from concepts where path in "
+        "('concepts/index.md', 'concepts/log.md')), (select count(*) from problems "
+        "where path in ('concepts/index.md', 'concepts/log.md'))"
     ).fetchone()
-    assert row == (None, None, None)
+    assert rows == (0, 0)
+
+
+def test_a_broken_file_is_an_error_not_a_concept():
+    con = load(MESSY)
+    assert con.execute(
+        "select count(*) from concepts where path = 'concepts/badyaml/overview.md'"
+    ).fetchone() == (0,)
+    assert con.execute(
+        "select kind, severity from problems "
+        "where path = 'concepts/badyaml/overview.md'"
+    ).fetchall() == [("invalid-yaml", "error")]
 
 
 def test_ordinal_preserves_owner_then_grounding():
@@ -101,8 +122,8 @@ def test_ordinal_preserves_owner_then_grounding():
 def test_links_are_long_form():
     con = load(MESSY)
     assert con.execute(
-        "select target from links where path = 'concepts/ok/overview.md'"
-    ).fetchall() == [("concepts/ok/overview.md",)]
+        "select target, resolved, via from links where path = 'concepts/ok/overview.md'"
+    ).fetchall() == [("concepts/ok/overview.md", "concepts/ok/overview.md", "links")]
 
 
 def test_facets_are_json_and_exclude_okf_keys():
@@ -124,16 +145,15 @@ def test_facet_keys_are_discoverable():
 
 def test_every_problem_kind_reaches_the_table():
     con = load(MESSY)
-    kinds = {k for (k,) in con.execute("select distinct kind from problems").fetchall()}
-    assert kinds == {
-        "no-frontmatter",
-        "unterminated-frontmatter",
-        "invalid-yaml",
-        "frontmatter-not-mapping",
-        "missing-required",
-        "bad-timestamp",
-        "bad-sources",
-        "bad-links",
+    rows = set(con.execute("select distinct kind, severity from problems").fetchall())
+    assert rows == {
+        ("unterminated-frontmatter", "error"),
+        ("invalid-yaml", "error"),
+        ("frontmatter-not-mapping", "error"),
+        ("reserved-frontmatter", "error"),
+        ("bad-timestamp", "warning"),
+        ("bad-sources", "warning"),
+        ("bad-links", "warning"),
     }
 
 
@@ -223,19 +243,10 @@ def test_misencoded_file_gets_a_row_instead_of_aborting_the_load(tmp_path):
     # One mis-encoded file must not raise UnicodeDecodeError and take the rest
     # of the bundle down with it -- that is exactly the pathology this tool
     # exists to surface, not crash on.
-    concepts = tmp_path / "concepts"
-    concepts.mkdir()
-    (concepts / "bad.md").write_bytes(b"\xff\xfe not valid utf-8 garbage")
+    (tmp_path / "bad.md").write_bytes(b"---\ntype: c\ntitle: caf\xe9\n---\nbody\n")
+    (tmp_path / "good.md").write_text("---\ntype: c\n---\n", "utf-8")
     con = load(tmp_path)
-    assert (
-        con.execute(
-            "select count(*) from concepts where path = 'concepts/bad.md'"
-        ).fetchone()[0]
-        == 1
-    )
-    # The replacement characters land before any '---' fence, so this is
-    # "no-frontmatter" -- an existing kind, not a new one invented for this.
-    kind = con.execute(
-        "select kind from problems where path = 'concepts/bad.md'"
-    ).fetchone()[0]
-    assert kind == "no-frontmatter"
+    assert con.execute("select path, title from concepts order by path").fetchall() == [
+        ("bad.md", "caf\ufffd"),
+        ("good.md", None),
+    ]

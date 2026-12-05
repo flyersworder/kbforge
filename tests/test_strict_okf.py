@@ -352,15 +352,24 @@ def test_matching_tags_pass():
     "line",
     ["stale_after: 2026-09-23\n",
      "verified: {by: 'human:someone', at: '2026-06-25T09:00:00Z'}\n",
-     "usage_window: {from: 2026-06-01, to: 2026-06-30}\n"],
+     "usage_window: {from: 2026-06-01, to: 2026-06-30}\n",
+     "status: active\n",
+     "superseded_by: /concepts/y/overview.md\n",
+     "resource: https://example.com/orders\n",
+     "computation: /computations/x.md\n",
+     "runtime: bigquery\n",
+     "parameters: [{name: year, type: integer}]\n",
+     "executor: {resource: /references/run.md}\n",
+     "attester: {resource: /references/check.py}\n"],
 )  # fmt: skip
 def test_an_okf_key_kbforge_never_emits_is_reported(line):
-    """kbforge emits no `verified`, `stale_after` or `usage_window` (see
+    """kbforge emits none of these OKF keys (see
     design/2026-08-08-okf-02-deferred-decisions.md), so a concept carrying one
     got it from somewhere the laws never looked. A consumer still acts on it:
-    a forged `verified` raises the §5.3 trust tier, and a date-only timestamp
-    is non-conformant since v0.2's §5 tightening. Even a well-formed one is
-    refused -- the claim is not kbforge's to make."""
+    a forged `verified` raises the §5.3 trust tier, an unknown `status` hides
+    the concept from current-knowledge filters (v0.3 §5.4), `superseded_by`
+    redirects to another concept, and `resource` names the asset described.
+    Even a well-formed one is refused -- the claim is not kbforge's to make."""
     key = line.split(":", 1)[0]
     content = (
         f"---\ntype: concept\ntitle: X\ndescription: X\n{_GOOD_GENERATED}\n"

@@ -1,11 +1,11 @@
 # okfquery
 
-SQL over an [OKF v0.2](https://github.com/GoogleCloudPlatform/open-knowledge-format/blob/main/SPEC.md)
+SQL over an [OKF v0.3](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md)
 bundle, via DuckDB. `okfquery` loads a published bundle into an in-memory DuckDB
 connection and hands the connection back — no daemon, no cache, and no
 committed artifact except the navigation `index.md` you opt into with
-`okfquery index`. It depends on no kbforge code at runtime, so it reads any OKF v0.2
-bundle, kbforge-built or not.
+`okfquery index`. It depends on no kbforge code at runtime, so it reads any OKF
+bundle, kbforge-built or not: it is tested against OKF's own example bundles.
 
 ## Install and use
 
@@ -17,7 +17,29 @@ okfquery shell --bundle path/to/bundle
 
 `query` runs one SQL statement and prints the result (`--format table|json|csv`).
 `shell` writes a temporary `.duckdb` file, opens the `duckdb` CLI on it, and
-deletes the file when the shell exits.
+deletes the file when the shell exits. `check` lists every problem and exits 1
+on OKF non-conformance it can see (§11.1): frontmatter that is not a YAML
+mapping, and frontmatter in a reserved file where §8/§9 forbid it (`log.md`, an
+`index.md` below the root). It does not parse `log.md` date headings or
+`index.md` sections. Warnings print but pass; a path holding no concept at all
+exits 2.
+
+**What it reads as a concept** is OKF §3.2's rule, anywhere under `--bundle`: a
+`.md` file whose frontmatter has a non-empty `type`. A `README.md` without
+frontmatter is silently not one; a fenced file without `type` is not one either,
+with a warning. `index.md` and `log.md` never are (§3.1), and names starting with
+`.` are not part of the bundle. Only `type` is required (§4.1): kbforge's own
+laws ask more of what kbforge emits, but a reader holding every bundle to them
+would reject everyone else's.
+
+**Links** are OKF §6.1 body links (`[text](target)` and reference-style, parsed as
+CommonMark, so a link in a code block is not one), kbforge's `links` key, and
+the path fields (§6.2) that resolve to a concept: `resource`, `sources[].resource`,
+`superseded_by`, `computation`, `executor.resource`, `attester.resource`. Both
+in-bundle forms resolve (§6): `/x.md` from the bundle root, anything else from
+the linking file's directory. A bundle that declares `okf_version` 0.2 or
+earlier, or none, also gets §12.1's fallback: a bare path field that does not
+resolve from its file is tried from the root.
 
 ## `index`: a front door for agents
 
@@ -37,8 +59,12 @@ listing `concepts/*/overview.md` and opening files to learn what they are.
   hand-written `index.md` is refused unless you pass `--force`.
 - **Deterministic.** No timestamps, total ordering: rerunning on an unchanged
   bundle rewrites nothing, so CI commits only when a listing changed.
-- **No frontmatter**, not even the optional root `okf_version`: a reserved name
-  that opens a fence is a concept, and the index would count itself.
+- **The bundle's frontmatter is kept.** A root `index.md` may carry bundle
+  metadata (`okf_version`, `title`, `description`, `license`; OKF v0.3 §8.1),
+  and regenerating keeps that block byte for byte, `--force` included. okfquery
+  writes none of its own: it did not write the bundle, so it does not know its
+  version. The index never counts itself either way: `index.md` is never a
+  concept.
 
 **Run it after merge, not per kbforge run.** Each kbforge system publishes on its
 own sync branch; a whole-bundle file on several branches would collide. Generate
@@ -49,8 +75,9 @@ Both jobs share three properties, each learned from running them on a real
 forge:
 
 - **They wait for the first concept.** A bundle repo is created before anything
-  merges, and `okfquery index` rejects a bundle with no `concepts/` on purpose
-  (that is how a wrong `--bundle` shows). The jobs skip until one exists.
+  merges, and `okfquery index` rejects a bundle with no concepts on purpose
+  (that is how a wrong `--bundle` shows). The jobs skip until kbforge's
+  `concepts/` exists.
 - **They index the branch as it is now.** A cold start merges chunks in quick
   succession; a job that indexed its own commit and pushed would be rejected
   when a later merge had already moved the branch. They fetch the tip, index
@@ -100,7 +127,7 @@ index:
   rules:
     # Default branch only, and only once a concept has merged: before the first
     # merge there is nothing to index, and `okfquery index` rejects a bundle
-    # with no concepts/ directory on purpose (it is how a wrong --bundle shows).
+    # with no concepts on purpose (it is how a wrong --bundle shows).
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
       exists: ['concepts/**/*.md']
   resource_group: okfquery-index   # one index job at a time
@@ -144,9 +171,12 @@ okfquery related concepts/reports/q3/overview.md --by tags,scenario --limit 5
 
 Three sections, each line in `index`'s `* [Title](path) - description` format:
 
-- **Links to**: the concept's `links`. A target not in the bundle is listed by
-  its path.
-- **Linked from**: concepts whose `links` name it. No single file shows these.
+- **Links to**: what its links and path fields resolve to inside the bundle. A
+  target that is not a concept (a broken link) is listed by its path; a URL is
+  left out.
+- **Linked from**: concepts whose links or path fields resolve to it, so a
+  deprecated concept's `superseded_by` shows on its replacement. No single file
+  shows these.
 - **Shares**: concepts sharing at least one value of the `--by` facets (default
   `tags`), most shared values first, then by path, each naming what it shares
   (`(shares tags: 800v, sic)`). Concepts already listed above are left out, and
@@ -154,9 +184,8 @@ Three sections, each line in `index`'s `* [Title](path) - description` format:
 
 An empty section prints `(none)`, so "nothing" reads differently from "not
 checked". These relations are derived when asked, not stored: OKF §3.1 leaves
-tag views to the consumer, and a derived view cannot go stale. A path with a
-leading `/` (OKF §6.1's bundle-absolute form) or `./` is accepted, in the
-argument and in `links`.
+tag views to the consumer, and a derived view cannot go stale. The argument is a
+path from the bundle root; a leading `/` or `./` is accepted.
 
 ## Schema
 
@@ -193,15 +222,27 @@ CREATE TABLE sources (
     content_hash  VARCHAR
 );
 
+-- One row per body link (OKF §6.1), per entry of kbforge's `links` key, and per
+-- path field (§6.2) that resolves to a concept. `target` is the value as the
+-- file wrote it; `resolved` is the bundle path it names (§6: `/` from the root,
+-- otherwise from the file's directory), NULL when it points outside the bundle.
+-- A graph edge (§6.4) is a row whose `resolved` is in concepts.path.
 CREATE TABLE links (
     path          VARCHAR NOT NULL,
-    target        VARCHAR NOT NULL
+    target        VARCHAR NOT NULL,
+    resolved      VARCHAR,
+    -- 'body', 'links', or the path field: 'resource', 'sources',
+    -- 'superseded_by', 'computation', 'executor', 'attester'.
+    via           VARCHAR NOT NULL
 );
 
+-- `error`: the bundle is not conformant (§11.1). `warning`: a consumer keeps
+-- going (§11.2), ignoring an entry or keeping a value it cannot use.
 CREATE TABLE problems (
     path          VARCHAR NOT NULL,
     kind          VARCHAR NOT NULL,
-    detail        VARCHAR NOT NULL
+    detail        VARCHAR NOT NULL,
+    severity      VARCHAR NOT NULL
 );
 ```
 
@@ -210,17 +251,21 @@ CREATE TABLE problems (
 convention `synthesize.assemble` writes) — on a foreign bundle it is merely
 source order, with no error to tell you that. `facets` is one JSON column, open
 by construction, so `facets->>'owner'` reaches whatever a connector attached.
-`problems` is additive: a file that failed to parse still gets a `concepts` row
-with NULLs for what could not be read, plus one `problems` row per distinct
-failure — nothing a broken concept says gets silently dropped from an audit.
+`problems` is what keeps the audit honest: a file whose frontmatter cannot be
+read is not a concept (§3.2), so it has no `concepts` row, but it is never
+silently dropped. It gets an `error` row, and every file that is a concept
+carries a `warning` row for each value a consumer had to ignore. Every fenced
+`.md` file is a concept or has a problem. A graph edge (§6.4) is a `links` row
+whose `resolved` is a concept path.
 
 ## Queries, run against the messy test fixture
 
 All four queries below were run as shown against
-`packages/okfquery/tests/fixtures/messy` — 9 `.md` files under `concepts/`, 7 of
-them concepts (`concepts/index.md` and `concepts/log.md` are reserved and
-fenceless, so they are skipped; `concepts/claims/index.md` is reserved-*named*
-but carries frontmatter, so it counts).
+`packages/okfquery/tests/fixtures/messy` — 9 `.md` files under `concepts/`, 2 of
+them concepts. `concepts/index.md` and `concepts/log.md` are reserved;
+`concepts/nofence/overview.md` has no frontmatter; four more have frontmatter
+that cannot be read, or are a reserved file carrying some, and show up in
+`problems` as errors.
 
 **What is built on a given upstream document:**
 
@@ -254,50 +299,46 @@ GROUP BY 1 ORDER BY oldest;
 │ system  │ concepts │          oldest          │
 │ varchar │  int64   │ timestamp with time zone │
 ├─────────┼──────────┼──────────────────────────┤
-│ wiki    │        3 │ 2026-08-23 00:00:00+00   │
+│ wiki    │        1 │ 2026-08-23 00:00:00+00   │
 └─────────┴──────────┴──────────────────────────┘
 ```
 
-Only one system shows up on this fixture: most of the messy bundle's files
-exist to exercise a `problems` kind and never got far enough to have a
-`sources` entry at all, so they don't join into this query — which is correct,
-not a bug in the query.
+Only one concept shows up on this fixture: most of the messy bundle's files
+exist to exercise a `problems` kind and are not concepts, and the one other
+concept's ordinal-0 source has no `resource`, so it was ignored (§11.2) — which
+is correct, not a bug in the query.
 
-**Orphans — nothing links to them:**
+**Orphans — nothing else links to them** (`resolved` is the §6 reading of every
+target, so `/x.md`, `./x.md` and `../x.md` all compare equal):
 
 ```bash
 $ okfquery query "
 SELECT c.path FROM concepts c
-WHERE NOT EXISTS (SELECT 1 FROM links l WHERE l.target = c.path);
+WHERE NOT EXISTS (SELECT 1 FROM links l WHERE l.resolved = c.path AND l.path <> c.path);
 " --bundle packages/okfquery/tests/fixtures/messy
-┌───────────────────────────────────┐
-│               path                │
-│              varchar              │
-├───────────────────────────────────┤
-│ concepts/badyaml/overview.md      │
-│ concepts/claims/index.md          │
-│ concepts/incomplete/overview.md   │
-│ concepts/nofence/overview.md      │
-│ concepts/notmapping/overview.md   │
-│ concepts/unterminated/overview.md │
-└───────────────────────────────────┘
+┌─────────────────────────────────┐
+│              path               │
+│             varchar             │
+├─────────────────────────────────┤
+│ concepts/incomplete/overview.md │
+│ concepts/ok/overview.md         │
+└─────────────────────────────────┘
 ```
 
-**Everything that failed to parse** (`--format csv` here, since the default
-table renderer truncates long `detail` strings):
+**Every problem, errors first** (`--format csv` here, since the default table
+renderer truncates long `detail` strings):
 
 ```bash
-$ okfquery query "SELECT path, kind, detail FROM problems ORDER BY path, kind;" \
+$ okfquery query "SELECT path, severity, kind, detail FROM problems ORDER BY severity, path, kind;" \
     --bundle packages/okfquery/tests/fixtures/messy --format csv
-path,kind,detail
-concepts/badyaml/overview.md,invalid-yaml,frontmatter is not valid YAML: ParserError
-concepts/incomplete/overview.md,bad-links,'links' entry 3 is not a string
-concepts/incomplete/overview.md,bad-sources,'sources' entry 0 has no 'resource' (§5.1 requires one)
-concepts/incomplete/overview.md,bad-timestamp,'generated.at' 'not-a-date' is not an ISO-8601 datetime
-concepts/incomplete/overview.md,missing-required,"missing required OKF keys: title, description"
-concepts/nofence/overview.md,no-frontmatter,file does not open a '---' frontmatter fence
-concepts/notmapping/overview.md,frontmatter-not-mapping,"frontmatter parses to list, not a mapping"
-concepts/unterminated/overview.md,unterminated-frontmatter,frontmatter fence is opened but never closed by a closing '---'
+path,severity,kind,detail
+concepts/badyaml/overview.md,error,invalid-yaml,frontmatter is not valid YAML: ParserError
+concepts/claims/index.md,error,reserved-frontmatter,§8: an index.md below the root has no frontmatter
+concepts/notmapping/overview.md,error,frontmatter-not-mapping,"frontmatter parses to list, not a mapping"
+concepts/unterminated/overview.md,error,unterminated-frontmatter,frontmatter fence is opened but never closed by a closing '---'
+concepts/incomplete/overview.md,warning,bad-links,'links' entry 3 is not a string
+concepts/incomplete/overview.md,warning,bad-sources,'sources' entry 0 has no 'resource' (§5.1 requires one); ignored
+concepts/incomplete/overview.md,warning,bad-timestamp,'generated.at' 'not-a-date' is not an RFC 3339 timestamp
 ```
 
 ## The mirror, and why both obvious joins are wrong
@@ -329,10 +370,10 @@ every source with no mirror row at all, which is exactly the "never
 published" case the query needs to report. A match means current; a mismatch
 means an update is sitting in review; a source with no mirror row was never
 published. Run for real against the messy fixture (`concepts/ok/overview.md`'s
-two sources — an owning `wiki:ok` and a grounding `notes:ok` — plus two other
-concepts whose sources have no mirror row at all) with a synthetic
-two-document mirror covering only `wiki:ok` and `notes:ok`, one hash left
-matching and one changed to simulate an update stuck in review:
+two sources — an owning `wiki:ok` and a grounding `notes:ok` — plus one other
+concept's source with no mirror row at all) with a synthetic two-document
+mirror covering only `wiki:ok` and `notes:ok`, one hash left matching and one
+changed to simulate an update stuck in review:
 
 ```bash
 $ okfquery query "
@@ -346,15 +387,14 @@ SELECT s.path,
 FROM sources s LEFT JOIN mirror m ON s.id = m.doc_id
 ORDER BY s.path, s.id;
 " --bundle packages/okfquery/tests/fixtures/messy --mirror /path/to/mirror
-┌─────────────────────────────────┬─────────────────┬─────────────┬─────────────┬──────────────────┐
-│               path              │       id        │ bundle_hash │ mirror_hash │      status      │
-│             varchar             │     varchar     │   varchar   │   varchar   │     varchar      │
-├─────────────────────────────────┼─────────────────┼─────────────┼─────────────┼──────────────────┤
-│ concepts/claims/index.md        │ wiki:claims     │ h-claims    │ NULL        │ never published  │
-│ concepts/incomplete/overview.md │ wiki:incomplete │ NULL        │ NULL        │ never published  │
-│ concepts/ok/overview.md         │ notes:ok        │ h-ground    │ h-ground-v2 │ update in review │
-│ concepts/ok/overview.md         │ wiki:ok         │ h-own       │ h-own       │ current          │
-└─────────────────────────────────┴─────────────────┴─────────────┴─────────────┴──────────────────┘
+┌─────────────────────────────────┬─────────────────┬──────────────┬─────────────┬──────────────────┐
+│              path               │       id        │ bundle_hash  │ mirror_hash │      status      │
+│             varchar             │     varchar     │   varchar    │   varchar   │     varchar      │
+├─────────────────────────────────┼─────────────────┼──────────────┼─────────────┼──────────────────┤
+│ concepts/incomplete/overview.md │ wiki:incomplete │ h-incomplete │ NULL        │ never published  │
+│ concepts/ok/overview.md         │ notes:ok        │ h-ground     │ h-ground-v2 │ update in review │
+│ concepts/ok/overview.md         │ wiki:ok         │ h-own        │ h-own       │ current          │
+└─────────────────────────────────┴─────────────────┴──────────────┴─────────────┴──────────────────┘
 ```
 
 That does not fix the `id` gap above: a connector whose anchor disagrees with

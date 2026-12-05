@@ -51,13 +51,13 @@ def flat_cfg(**over) -> dict:
         "system": "products",
         "url_env": URL_ENV,
         "query": (
-            "SELECT product_id, product_name, family, status, description, "
-            "last_refreshed FROM product"
+            "SELECT product_id, product_name, family, status AS product_status, "
+            "description, last_refreshed FROM product"
         ),
         "id": ["product_id"],
         "title": "product_name",
         "text": "description",
-        "facets": ["family", "status"],
+        "facets": ["family", "product_status"],
         "exclude": ["last_refreshed"],
         "type": "product",
         "url_template": "https://portal.example/products/{product_id}",

@@ -20,8 +20,10 @@ NONE = "(none)"
 
 
 def _norm(path: str) -> str:
-    """Bundle-relative, as the `concepts` table stores it. OKF §6.1 recommends
-    a leading `/` for bundle-absolute links, and a shell user types `./`."""
+    """The argument as a bundle path, as the `concepts` table stores it. It is
+    typed at a shell, relative to the bundle root, so a leading `/` (OKF §6's
+    root form) and `./` both mean the root. Link targets are not read this way:
+    `load` resolves those per §6 into `links.resolved`."""
     return path.removeprefix("./").lstrip("/")
 
 
@@ -60,11 +62,13 @@ def render_related(
         title, description, _ = rows.get(p, (None, None, None))
         return entry(p, title, description)
 
-    # Normalized in Python, not SQL: `_norm` is the one rule for what a link
-    # target names, and a bundle may mix `/concepts/...` with `concepts/...`.
-    links = con.execute("select path, target from links").fetchall()
-    out_ = sorted({_norm(t) for p, t in links if p == path} - {path})
-    in_ = sorted({p for p, t in links if _norm(t) == path and p != path})
+    # `resolved` is the §6 reading of every link and path field, done once in
+    # `load`; NULL is a target outside the bundle, which has no line to print.
+    links = con.execute(
+        "select path, resolved from links where resolved is not null"
+    ).fetchall()
+    out_ = sorted({r for p, r in links if p == path} - {path})
+    in_ = sorted({p for p, r in links if r == path and p != path})
     seen = {path, *out_, *in_}
 
     own = {key: set(facet_values(rows[path][2], key)) for key in by}

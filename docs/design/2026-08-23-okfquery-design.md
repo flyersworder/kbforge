@@ -105,6 +105,10 @@ schema this package deliberately does not import.
 
 ## 3. Parsing, and why `problems` is additive
 
+*Superseded by §9 in kbforge-okfquery 0.4.0: the scan, the reserved rule and the
+required keys below were kbforge's, and v0.3 made them a reader's error. Kept for
+the reasoning about distinct failure kinds, which still holds.*
+
 Scan is `concepts/**/*.md` under the bundle root — where `concept_path` puts
 everything — so a repo's own `README.md` and `docs/` never enter. The reserved
 rule still applies inside that glob: a directory listing (OKF §8) may sit beside
@@ -333,3 +337,42 @@ would mean owning an index lifecycle, which contradicts the ephemeral choice.
 | **first** | loader, four tables, `problems`, `query`/`schema`, unit + invariant tests |
 | **next** | `--mirror` view, `shell`, `check`, round-trip and mutation tests |
 | **later** | MCP serving server, FTS recipe, remote bundles |
+
+## 9. A reader of any OKF bundle (0.4.0, OKF v0.3)
+
+0.1–0.3 claimed to read "any OKF bundle" and could not read OKF's own examples:
+the scan was kbforge's `concepts/**`, the graph was kbforge's `links` key, and
+`check` held every concept to kbforge's §4.4 laws. 0.4.0 makes the claim true
+and tests it against the upstream example bundles.
+
+- **What a concept is, is OKF's rule (§3.2), not kbforge's layout.** The whole
+  bundle root, minus dot-paths and anything a symlink leads outside. A fenced
+  `.md` without `type` is not a concept (a warning); a file with no fence is
+  silently not one (a README); `index.md`/`log.md` never are (§3.1, a consumer
+  MUST NOT). This reverses §3's copy of kbforge's reserved rule on purpose: a
+  producer refusing to emit a fenced `index.md` is stricter than the spec and
+  fine, but a reader that counts the root `index.md` as a concept breaks on
+  every v0.3 bundle, whose root index carries `okf_version`.
+- **The audit property moved from `concepts` to `problems`.** A file whose
+  frontmatter cannot be read is no longer a concept row of NULLs; it is an
+  `error` row. "Nothing silently dropped" still holds: every fenced file is a
+  concept or a problem.
+- **`check` is conformance, not kbforge's laws.** Errors are §11.1
+  non-conformance; everything §11.2 has a consumer carry past is a warning.
+  Holding foreign bundles to `title`/`description`/`generated`/`sources` would
+  fail them all, and kbforge's own gate already holds kbforge to those.
+- **Links are parsed, not pattern-matched.** markdown-it-py (CommonMark plus GFM
+  tables) is okfquery's one new dependency, because code spans, reference
+  definitions and escapes are where a regex finds links that are not there. A
+  GFM footnote definition is neutralized first, or `[^id]: https://…` would turn
+  every `[^id]` citation into a link.
+- **One resolution rule (§6), stored once.** `links.resolved` is the bundle path
+  a target names, NULL outside the bundle; `related` and any query compare that,
+  never the raw `target`. kbforge's `links` key keeps its own meaning (bundle
+  paths from the root), and a roundtrip test pins that it names the same edges as
+  kbforge's `## Related` body links. Path fields are rows only when they resolve
+  to a concept (§6.4 edges); a v0.2-or-undeclared bundle also gets §12.1's
+  root fallback for a bare path field.
+- **The root index keeps the bundle's frontmatter (§8.1 MUST), and okfquery adds
+  none.** It cannot know a bundle's `okf_version`; the producer declares that.
+

@@ -38,14 +38,26 @@ CREATE TABLE sources (
     content_hash  VARCHAR
 );
 
+-- One row per body link (OKF §6.1), per entry of kbforge's `links` key, and per
+-- path field (§6.2) that resolves to a concept. `target` is the value as the
+-- file wrote it; `resolved` is the bundle path it names (§6: `/` from the root,
+-- otherwise from the file's directory), NULL when it points outside the bundle.
+-- A graph edge (§6.4) is a row whose `resolved` is in concepts.path.
 CREATE TABLE links (
     path          VARCHAR NOT NULL,
-    target        VARCHAR NOT NULL
+    target        VARCHAR NOT NULL,
+    resolved      VARCHAR,
+    -- 'body', 'links', or the path field: 'resource', 'sources',
+    -- 'superseded_by', 'computation', 'executor', 'attester'.
+    via           VARCHAR NOT NULL
 );
 
+-- `error`: the bundle is not conformant (§11.1). `warning`: a consumer keeps
+-- going (§11.2), ignoring an entry or keeping a value it cannot use.
 CREATE TABLE problems (
     path          VARCHAR NOT NULL,
     kind          VARCHAR NOT NULL,
-    detail        VARCHAR NOT NULL
+    detail        VARCHAR NOT NULL,
+    severity      VARCHAR NOT NULL
 );
 """

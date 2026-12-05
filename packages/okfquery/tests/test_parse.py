@@ -59,12 +59,36 @@ def test_facets_exclude_okf_owned_keys():
 
 
 def test_sources_keep_order_so_ordinal_survives():
-    ids = [s["id"] for s in parse(GOOD).sources]
-    assert ids == ["wiki:naming", "notes:naming"]
+    pairs = [(i, s["id"]) for i, s in parse(GOOD).sources]
+    assert pairs == [(0, "wiki:naming"), (1, "notes:naming")]
 
 
-def test_no_frontmatter():
-    assert kinds("# Just a heading\n") == ["no-frontmatter"]
+def test_a_file_without_frontmatter_is_silently_not_a_concept():
+    # §3.2 rule 2: a README.md or AGENTS.md in a bundle is not a concept, and
+    # not a problem either.
+    c = parse("# Just a heading\n")
+    assert (c.is_concept, c.fenced, c.problems) == (False, False, [])
+
+
+def test_a_fence_must_open_the_file():
+    # §4: the file MUST start with a line that is exactly `---`.
+    assert parse("\n---\ntype: c\n---\n").is_concept is False
+    assert parse("--- \ntype: c\n---\n").is_concept is False
+    assert parse("---\ntype: c\n---\n").is_concept is True
+
+
+@pytest.mark.parametrize("type_", ["", "'  '", "~", "3"])
+def test_a_fenced_file_without_a_type_is_not_a_concept_with_a_warning(type_):
+    c = parse(f"---\ntitle: t\ntype: {type_}\n---\n\nbody\n")
+    assert c.is_concept is False
+    assert [(p.kind, p.severity) for p in c.problems] == [("no-type", "warning")]
+
+
+def test_only_type_is_required():
+    # §4.1: "A concept that has only `type` is fully conformant." kbforge's own
+    # laws require more of what kbforge emits; a reader must not.
+    c = parse("---\ntype: concept\n---\n\nbody\n")
+    assert (c.is_concept, c.problems) == (True, [])
 
 
 def test_unterminated_frontmatter_is_distinct_from_invalid_yaml():
@@ -83,11 +107,14 @@ def test_frontmatter_not_mapping():
     )
 
 
-def test_missing_required_names_every_absent_key():
-    detail = detail_for("---\ntype: concept\n---\n\nbody\n", "missing-required")
-    for key in ("title", "description", "generated", "sources"):
-        assert key in detail
-    assert "type" not in detail
+@pytest.mark.parametrize(
+    "kind",
+    ["unterminated-frontmatter", "invalid-yaml", "frontmatter-not-mapping"],
+)
+def test_unreadable_frontmatter_is_an_error(kind):
+    # §11.1: each frontmatter block parses as a YAML mapping, or the bundle is
+    # not conformant.
+    assert Problem(kind, "x").severity == "error"
 
 
 def test_bad_generated_when_not_a_mapping():
@@ -96,6 +123,28 @@ def test_bad_generated_when_not_a_mapping():
         "generated: nope\nsources: []\n---\n\nb\n"
     )
     assert "mapping" in detail_for(content, "bad-generated")
+
+
+def test_generated_without_by_is_ignored_whole():
+    # §11.2 rule 3: an entry without its REQUIRED key is ignored, with a warning.
+    c = parse("---\ntype: c\ngenerated:\n  at: 2026-08-23T09:00:00Z\n---\n")
+    assert c.generated_at is None and c.generated_by is None
+    assert [(p.kind, p.severity) for p in c.problems] == [("bad-generated", "warning")]
+
+
+@pytest.mark.parametrize("at", ["2026-06-30", "'2026-06-30'"])
+def test_a_date_only_timestamp_is_the_start_of_that_day_in_utc(at):
+    # §5: a YAML-native date or a quoted one; both are valid in v0.3.
+    c = parse(f"---\ntype: c\ngenerated: {{by: x/1, at: {at}}}\n---\n")
+    assert c.problems == []
+    assert c.generated_at == datetime(2026, 6, 30, tzinfo=UTC)
+
+
+@pytest.mark.parametrize("at", ["2026-06-30T14:00:00Z", "'2026-06-30T14:00:00+02:00'"])
+def test_native_and_quoted_date_times_are_both_accepted(at):
+    c = parse(f"---\ntype: c\ngenerated: {{by: x/1, at: {at}}}\n---\n")
+    assert c.problems == []
+    assert c.generated_at is not None and c.generated_at.utcoffset() is not None
 
 
 def test_bad_timestamp_when_unparseable():
@@ -125,8 +174,38 @@ def test_bad_sources_names_the_ordinal():
     )
     detail = detail_for(content, "bad-sources")
     assert "0" in detail and "resource" in detail
-    # Additive: the entry is still carried, with a null resource.
-    assert parse(content).sources[0]["resource"] is None
+    # §11.2 rule 3: the entry is ignored, with a warning.
+    assert parse(content).sources == []
+
+
+def test_an_ignored_source_keeps_its_neighbours_ordinals():
+    content = (
+        "---\ntype: c\nsources:\n  - id: a\n    resource: https://a\n"
+        "  - id: broken\n  - id: c\n    resource: https://c\n---\n"
+    )
+    assert [(i, s["id"]) for i, s in parse(content).sources] == [(0, "a"), (2, "c")]
+
+
+def test_one_source_as_a_bare_mapping_is_a_list_of_one():
+    # §11.2 rule 2.
+    c = parse("---\ntype: c\nsources: {id: a, resource: https://a}\n---\n")
+    assert c.problems == []
+    assert [(i, s["resource"]) for i, s in c.sources] == [(0, "https://a")]
+
+
+def test_path_fields_are_collected():
+    c = parse(
+        "---\ntype: c\nresource: /tables/orders.md\nsuperseded_by: ./new.md\n"
+        "sources: [{resource: ../p.md}]\nexecutor: {resource: /references/x.md}\n"
+        "---\n\nSee [x](./x.md).\n"
+    )
+    assert c.path_fields == [
+        ("sources", "../p.md"),
+        ("resource", "/tables/orders.md"),
+        ("superseded_by", "./new.md"),
+        ("executor", "/references/x.md"),
+    ]
+    assert c.body_links == ["./x.md"]
 
 
 def test_bad_links():
@@ -139,19 +218,13 @@ def test_bad_links():
 
 
 @pytest.mark.parametrize("name", ["index.md", "log.md"])
-def test_reserved_without_fence_is_skipped(name):
-    assert is_reserved(name, "# Directory listing\n") is True
+def test_reserved_names_are_never_concepts(name):
+    # §3.1, whatever frontmatter they contain (§11.2: MUST NOT).
+    assert is_reserved(name) is True
 
 
-@pytest.mark.parametrize("name", ["index.md", "log.md"])
-def test_reserved_with_fence_is_a_concept(name):
-    # The rule kbforge's validate._check_strict_okf applies: a reserved NAME
-    # bearing a frontmatter fence is claiming to be a concept, and is one.
-    assert is_reserved(name, "---\ntype: concept\n---\n\nb\n") is False
-
-
-def test_non_reserved_name_is_never_skipped():
-    assert is_reserved("overview.md", "# no fence here\n") is False
+def test_non_reserved_name_is_not_reserved():
+    assert is_reserved("overview.md") is False
 
 
 def test_problem_is_hashable_so_tests_can_use_sets():

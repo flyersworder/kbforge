@@ -98,19 +98,23 @@ def test_group_columns_must_not_be_excluded():
 
 
 def test_a_facet_named_like_an_okf_key_is_rejected():
-    problems = problems_for(_cfg(facets=["type", "status"]))
+    problems = problems_for(_cfg(facets=["type", "family"]))
     assert any(
         p.startswith("config 'facets' must not use OKF-owned key(s) ['type']")
         for p in problems
     )
 
 
-def test_a_facet_named_like_a_reserved_okf_key_is_rejected():
-    # The emitter drops `stale_after` like an owned key, so the config must
-    # refuse it for the same reason: the facet would silently never appear.
-    problems = problems_for(_cfg(facets=["family", "stale_after"]))
+@pytest.mark.parametrize(
+    "key", ["stale_after", "status", "superseded_by", "resource", "computation"]
+)
+def test_a_facet_named_like_a_reserved_okf_key_is_rejected(key):
+    # The emitter drops these like an owned key, so the config must refuse
+    # them for the same reason: the facet would silently never appear.
+    problems = problems_for(_cfg(facets=["family", key]))
     assert any(
-        p.startswith("config 'facets' must not use OKF-owned key(s) ['stale_after']")
+        p.startswith(f"config 'facets' must not use OKF-owned key(s) [{key!r}]")
+        and p.endswith(f"alias the column in 'query' instead (`{key} AS <name>`)")
         for p in problems
     ), problems
 

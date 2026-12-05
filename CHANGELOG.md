@@ -7,6 +7,74 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-05
+
+### Changed
+
+- A source field named `status`, `superseded_by`, `resource`, or one of the
+  Attested Computation keys (`computation`, `runtime`, `parameters`,
+  `executor`, `attester`) no longer ships as that OKF key, joining `verified`,
+  `stale_after` and `usage_window`. OKF v0.3 §5.4 reads a `status` outside
+  `draft`, `stable` and `deprecated` as not current, so a source's own status
+  column (a product's `active`) hid the concept from consumers that filter to
+  current knowledge. A source's status describes the thing, not the knowledge,
+  so even a matching value made the wrong claim. `superseded_by` (new in v0.3)
+  redirects readers to another concept, `resource` names the asset a concept
+  describes, and the §10 keys make a concept read as an attested computation
+  (`computation` is a path field readers follow); kbforge emits none of them.
+  The strict validator rejects a rendered concept carrying any of them. The
+  value stays in `structured`, so chunking `group_by` and grounding rules still
+  read it.
+
+  **Migration:** rename the field at the source; in kbforge-sql, alias the
+  column (`status AS product_status`). A concept already published keeps the
+  key until its source changes. A kbforge-sql alias renames a field in every
+  document, so the next run proposes the whole source again (`chunking` keeps
+  that review in parts).
+
+## [kbforge-sql-v0.1.3] - 2026-12-05
+
+### Changed
+
+- `facets: [status]` (or `superseded_by`, `resource`, or an Attested
+  Computation key) is rejected at config time, and the message says to alias
+  the column (`status AS <name>`). The README examples alias `status`.
+  Requires kbforge 0.16.0, which reserves those keys.
+
+## [kbforge-okfquery-v0.4.0] - 2026-12-05
+
+### Changed
+
+- Reads any OKF v0.3 bundle, not only kbforge's. Before, it
+  refused OKF's own example bundles (`no concepts/ directory`) and built its
+  link graph from kbforge's `links` key alone.
+- Concepts are found anywhere under `--bundle` by OKF §3.2: a `.md` with
+  frontmatter and a non-empty `type`. `index.md` and `log.md` are never
+  concepts (§3.1), names starting with `.` are skipped, and nothing a symlink
+  leads outside the bundle is read. Only `type` is required.
+- `links` gains `resolved` (the bundle path a target names under §6, `/` from
+  the root and anything else from the file's directory; NULL outside the
+  bundle) and `via`. Rows come from CommonMark body links, kbforge's `links`
+  key, and path fields that resolve to a concept, with §12.1's root fallback
+  for bundles declaring 0.2 or no version. `related` reads `resolved`.
+- `problems` gains `severity`. `check` exits 1 only on §11.1
+  non-conformance (frontmatter that is not a YAML mapping, a reserved file
+  with frontmatter below the root or in `log.md`) and prints warnings
+  without failing. A missing `title`, `description`, `generated` or
+  `sources` is no longer a problem, and a file whose frontmatter cannot be
+  read is an error row instead of a concept row of NULLs.
+- One `sources` entry as a bare mapping is a list of one; an entry without
+  `resource` and a `generated` without `by` are ignored with a warning;
+  date-only timestamps are the start of that day in UTC.
+- `okfquery index` keeps the root `index.md` frontmatter (OKF v0.3 §8.1
+  bundle metadata) byte for byte, `--force` included.
+- `--bundle` must be a directory; `check` and `index` exit 2 on one holding
+  no concepts, the guard the `concepts/` check used to be. `check` exits 1
+  first if it found an error.
+- Timestamps must be RFC 3339 (§5); other ISO 8601 forms that Python would
+  accept are a `bad-timestamp` warning with no value.
+- New dependency: `markdown-it-py`.
+
 ## [0.15.1] - 2026-10-29
 
 ### Fixed
@@ -867,7 +935,8 @@ production protocol.
   --set KEY=VALUE ...` resolves the connector from the registry and takes YAML-typed
   config, with no per-connector knowledge in the CLI.
 
-[Unreleased]: https://github.com/flyersworder/kbforge/compare/v0.15.1...HEAD
+[Unreleased]: https://github.com/flyersworder/kbforge/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/flyersworder/kbforge/compare/v0.15.1...v0.16.0
 [0.15.1]: https://github.com/flyersworder/kbforge/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/flyersworder/kbforge/compare/v0.14.1...v0.15.0
 [0.14.1]: https://github.com/flyersworder/kbforge/compare/v0.14.0...v0.14.1
@@ -878,7 +947,9 @@ production protocol.
 [0.11.1]: https://github.com/flyersworder/kbforge/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/flyersworder/kbforge/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/flyersworder/kbforge/compare/v0.9.0...v0.10.0
+[kbforge-sql-v0.1.3]: https://github.com/flyersworder/kbforge/releases/tag/kbforge-sql-v0.1.3
 [kbforge-sql-v0.1.1]: https://github.com/flyersworder/kbforge/releases/tag/kbforge-sql-v0.1.1
+[kbforge-okfquery-v0.4.0]: https://github.com/flyersworder/kbforge/releases/tag/kbforge-okfquery-v0.4.0
 [kbforge-okfquery-v0.3.0]: https://github.com/flyersworder/kbforge/releases/tag/kbforge-okfquery-v0.3.0
 [kbforge-okfquery-v0.2.2]: https://github.com/flyersworder/kbforge/releases/tag/kbforge-okfquery-v0.2.2
 [kbforge-okfquery-v0.2.1]: https://github.com/flyersworder/kbforge/releases/tag/kbforge-okfquery-v0.2.1

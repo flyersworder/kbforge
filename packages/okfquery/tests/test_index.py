@@ -14,6 +14,7 @@ MESSY = Path(__file__).parent / "fixtures" / "messy"
 
 
 def _concept(bundle: Path, slug: str, **front: str) -> None:
+    front.setdefault("type", "concept")
     body = "".join(f"{k}: {v}\n" for k, v in front.items())
     path = bundle / "concepts" / slug / "overview.md"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -28,11 +29,12 @@ def bundle(tmp_path: Path) -> Path:
              description="Scores payments.", owner="risk")  # fmt: skip
     _concept(tmp_path, "refunds", type="runbook", title="Refund a payment",
              owner="finance")  # fmt: skip
-    _concept(tmp_path, "loose", title="Loose end", description="No type.")
+    _concept(tmp_path, "loose", type='""', title="Loose end", description="No type.")
     return tmp_path
 
 
-def test_sections_by_type_entries_by_title_missing_type_last(bundle):
+def test_sections_by_type_entries_by_title_and_a_typeless_file_is_not_listed(bundle):
+    # OKF v0.3 §3.2: a file without a non-empty `type` is not a concept.
     text = render_bundle(bundle)
     assert text == (
         f"{MARKER}\n"
@@ -45,22 +47,28 @@ def test_sections_by_type_entries_by_title_missing_type_last(bundle):
         "# runbook\n"
         "\n"
         "* [Refund a payment](concepts/refunds/overview.md)\n"
-        "\n"
-        "# (no type)\n"
-        "\n"
-        "* [Loose end](concepts/loose/overview.md) - No type.\n"
     )
 
 
 def test_group_by_a_facet(bundle):
     text = render_bundle(bundle, group_by="owner")
     sections = [line for line in text.splitlines() if line.startswith("# ")]
-    assert sections == ["# finance", "# risk", "# (no owner)"], text
+    assert sections == ["# finance", "# risk"], text
 
 
-def test_an_unparseable_concept_is_still_listed_by_its_path():
+def test_a_concept_missing_the_facet_is_listed_last(bundle):
+    (bundle / "concepts" / "fraud" / "overview.md").write_text(
+        "---\ntype: application\ntitle: Fraud Check\n---\n", "utf-8"
+    )
+    text = render_bundle(bundle, group_by="owner")
+    sections = [line for line in text.splitlines() if line.startswith("# ")]
+    assert sections == ["# finance", "# (no owner)"], text
+
+
+def test_an_unparseable_file_is_not_listed_as_a_concept():
+    # Not a concept (§3.2): it shows up in `problems`, as an error, instead.
     text = render_bundle(MESSY)
-    assert "* [concepts/badyaml/overview.md](concepts/badyaml/overview.md)" in text
+    assert "badyaml" not in text
     assert "* [OK](concepts/ok/overview.md) - Fine." in text
     # Reserved, fenceless files are not concepts and must not be listed.
     assert "(concepts/log.md)" not in text
@@ -91,6 +99,66 @@ def test_a_hand_written_index_is_not_overwritten_without_force(bundle):
     assert (bundle / "index.md").read_text("utf-8").startswith(MARKER)
 
 
+META = '---\nokf_version: "0.3"\ntitle: Payments   # keep me\nlicense: CC-BY-4.0\n---\n'
+
+
+def test_regenerating_keeps_the_root_frontmatter_byte_for_byte(bundle):
+    """OKF v0.3 §8.1: the bundle-root index.md MAY carry bundle metadata, and
+    a producer that regenerates it MUST keep that frontmatter. Byte for byte,
+    comment and spacing included (§4: do not re-serialize what you did not
+    change)."""
+    assert write_index(bundle) is True
+    generated = (bundle / "index.md").read_text("utf-8")
+    (bundle / "index.md").write_text(META + generated, "utf-8")
+    _concept(bundle, "new", type="runbook", title="New runbook")
+
+    assert write_index(bundle) is True
+    text = (bundle / "index.md").read_text("utf-8")
+    assert text.startswith(META + MARKER + "\n"), text
+    assert "(concepts/new/overview.md)" in text
+    assert write_index(bundle) is False, "an unchanged index must not be rewritten"
+    assert main(["index", "--bundle", str(bundle), "--check"]) == 0
+
+
+def test_force_replaces_a_hand_written_body_but_keeps_its_frontmatter(bundle):
+    (bundle / "index.md").write_text(META + "# My curated index\n", "utf-8")
+    with pytest.raises(HandWrittenIndexError):
+        write_index(bundle)
+    assert write_index(bundle, force=True) is True
+    text = (bundle / "index.md").read_text("utf-8")
+    assert text.startswith(META + MARKER + "\n") and "curated" not in text
+
+
+def test_a_metadata_only_root_index_is_indexed_without_force(bundle):
+    # §8.1: producers SHOULD put a root index.md with okf_version in a bundle.
+    # A file holding only that has no hand-written listing to lose.
+    (bundle / "index.md").write_text(META, "utf-8")
+    assert write_index(bundle) is True
+    assert (bundle / "index.md").read_text("utf-8").startswith(META + MARKER)
+
+
+def test_a_bom_before_the_frontmatter_is_kept_too(bundle):
+    (bundle / "index.md").write_text("\ufeff" + META, "utf-8")
+    assert write_index(bundle) is True
+    text = (bundle / "index.md").read_text("utf-8")
+    assert text.startswith("\ufeff" + META + MARKER), text[:80]
+
+
+def test_crlf_frontmatter_is_kept_byte_for_byte(bundle):
+    meta = META.replace("\n", "\r\n").encode()
+    (bundle / "index.md").write_bytes(meta)
+    assert write_index(bundle) is True
+    assert (bundle / "index.md").read_bytes().startswith(meta + MARKER.encode())
+    assert write_index(bundle) is False
+
+
+def test_the_root_index_is_never_a_concept_even_with_a_type(bundle):
+    # §3.1: whatever frontmatter it contains.
+    (bundle / "index.md").write_text("---\ntype: concept\n---\n# hi\n", "utf-8")
+    paths = [p for (p,) in load(bundle).execute("select path from concepts").fetchall()]
+    assert "index.md" not in paths
+
+
 def test_cli_writes_then_check_passes(bundle, capsys):
     assert main(["index", "--bundle", str(bundle)]) == 0
     assert "wrote" in capsys.readouterr().out
@@ -116,7 +184,16 @@ def test_cli_refuses_a_hand_written_index(bundle, capsys):
 
 def test_cli_index_on_a_missing_bundle_exits_2(tmp_path, capsys):
     assert main(["index", "--bundle", str(tmp_path / "nope")]) == 2
-    assert "no concepts/ directory" in capsys.readouterr().err
+    assert "no bundle directory" in capsys.readouterr().err
+
+
+def test_cli_index_on_a_directory_without_concepts_exits_2(tmp_path, capsys):
+    # A wrong --bundle that does exist (a repo root holding only a README)
+    # must not get an empty index written into it.
+    (tmp_path / "README.md").write_text("# not a bundle\n", "utf-8")
+    assert main(["index", "--bundle", str(tmp_path)]) == 2
+    assert "no concepts found" in capsys.readouterr().err
+    assert not (tmp_path / "index.md").exists()
 
 
 def test_a_multi_line_title_stays_on_one_line(tmp_path):
@@ -143,7 +220,7 @@ def test_a_heading_is_one_line_and_an_empty_value_counts_as_missing(tmp_path):
     text = render_bundle(tmp_path)
     assert "# multi line\n" in text, text
     assert "\n# \n" not in text
-    assert "# (no type)\n\n* [B](concepts/b/overview.md)" in text, text
+    assert "(concepts/b/overview.md)" not in text, text  # empty type: no concept
 
 
 def test_grouping_on_a_key_okf_owns_is_rejected(tmp_path, capsys):
