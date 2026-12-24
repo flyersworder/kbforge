@@ -20,15 +20,18 @@ from pydantic import BaseModel, Field
 from kbforge import extracts
 from kbforge.citations import (
     check_markers,
+    footnotes,
     parser,
     plain_notes,
     resolve_markers,
     strip_definitions,
+    systems,
 )
 from kbforge.extracts import Extract, Span
 from kbforge.llm_synthesizer import (
     LLMConfig,
     _description_problem,
+    _length_hint,
     _run_agent,
     _strip_title_heading,
     _with_instructions,
@@ -57,6 +60,8 @@ _READ = (
     f"list if nothing does. {_MATERIAL}"
 )
 
+_DESCRIPTION_MAX = 240
+
 _WRITE = (
     "You write one knowledge-base page that answers a topic brief from the "
     "documents provided. Write ONLY what the documents say; add no outside "
@@ -67,15 +72,15 @@ _WRITE = (
     "and table must cite the documents it rests on, with a marker right after the "
     "claim: [^1] for document 1, [^1][^3] for two. Do not write footnote "
     "definitions or a list of sources; they are added for you. Use ## headings and "
-    "plain markdown, no HTML.\n"
+    "plain markdown, no HTML. Only a line ending in a colon right before a list, "
+    "quote, table or code block needs no marker.\n"
     "Return `description`: ONE plain sentence on one line saying what the page "
-    "covers, without markers.\n"
+    f"covers, without markers. {_length_hint(_DESCRIPTION_MAX)}\n"
     "Return `gaps`: what the brief asks for that no document answers, one short "
     "phrase each, or an empty list. Do not mention those things in the body.\n\n"
     f"{_MATERIAL}"
 )
 
-_DESCRIPTION_MAX = 240
 _GAP_MAX = 200
 _MARKER = re.compile(r"\s*\[\^[^\]]*\]")
 _TAG = re.compile(r"<(?=\s*/?\s*document)", re.IGNORECASE)
@@ -107,6 +112,12 @@ class _Window:
     spans: list[Span]
     numbers: range
     limit: int
+
+
+@dataclass(frozen=True)
+class _Draft:
+    title: str
+    doc_ids: list[str]
 
 
 def _listed(ids: list[str]) -> str:
@@ -294,15 +305,19 @@ class TopicSynthesizer:
 
     # --- writing ----------------------------------------------------------
 
-    def _check_page(self, ctx: RunContext[int], out: TopicPage) -> TopicPage:
+    def _check_page(self, ctx: RunContext[_Draft], out: TopicPage) -> TopicPage:
         from pydantic_ai import ModelRetry
 
         description = out.description.strip()
-        body = strip_definitions(out.body)
+        title, ids = ctx.deps.title, ctx.deps.doc_ids
+        # First, so what is checked is what ships.
+        body = _strip_title_heading(strip_definitions(out.body), title)
         problem = _description_problem(description, _DESCRIPTION_MAX)
         if problem is None and "[^" in description:
             problem = "`description` must not contain citation markers."
-        problem = problem or check_markers(body, ctx.deps)
+        problem = problem or check_markers(body, len(ids))
+        if problem is None and (odd := footnotes(body, systems(ids))[0]):
+            problem = f"cite by number, [^1], not [^{min(odd)}]."
         if problem:
             raise ModelRetry(problem)
         gaps = [
@@ -323,13 +338,13 @@ class TopicSynthesizer:
             notes.append(
                 f"{concept_path(brief.doc_id)}: brief truncated to {budget} chars"
             )
-        parts = [f"Topic: {brief.title}\n\nBrief:\n{brief.text[:budget]}"]
+        asked = plain_notes(brief.text[:budget], brief.text)
+        parts = [f"Topic: {brief.title}\n\nBrief:\n{asked}"]
         for n, (doc, text) in enumerate(material, 1):
             facets = "".join(f"{k}: {v}\n" for k, v in _facets(doc.structured).items())
             inside = f"Title: {doc.title}\n{facets[:1000]}\n{text}"
-            parts.append(
-                f'<document n="{n}">\n{_untagged(plain_notes(inside))}\n</document>'
-            )
+            inside = _untagged(plain_notes(inside, doc.text))
+            parts.append(f'<document n="{n}">\n{inside}\n</document>')
         return "\n\n".join(parts)
 
     def _page(
@@ -343,15 +358,15 @@ class TopicSynthesizer:
         material = self._material(brief, docs, notes)
         if not material:
             return None
+        ids = [doc.doc_id for doc, _ in material]
         page = _run_agent(
             self.writer,
             self.config,
             brief,
             self._prompt(brief, material, notes),
-            deps=len(material),
+            deps=_Draft(brief.title, ids),
         )
-        ids = [doc.doc_id for doc, _ in material]
-        body, cited = resolve_markers(_strip_title_heading(page.body, brief.title), ids)
+        body, cited = resolve_markers(page.body, ids)
         if unused := [i for i in ids if i not in cited]:
             notes.append(
                 f"{concept_path(brief.doc_id)}: matched but not cited: "

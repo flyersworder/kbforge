@@ -15,11 +15,13 @@ from mdit_py_plugins.footnote import footnote_plugin
 from kbforge.citations import (
     check_markers,
     definition,
+    definition_target,
     footnotes,
     label,
     plain_notes,
     resolve_markers,
     strip_definitions,
+    systems,
     with_citations,
 )
 from kbforge.models import CanonicalDocument, ChangeSet, ResourceAnchor
@@ -198,7 +200,7 @@ def test_a_definition_inside_a_quote_or_list_is_refused(hidden):
     """It renders as a definition, and the first one wins over kbforge's."""
     body = strip_definitions(f"Claim.[^1]\n\n{hidden}")
     assert "definition" in (check_markers(body, 1) or "")
-    _, lines = footnotes(f"{hidden}\n\n[^a]: [A](/a.md)")
+    _, lines = footnotes(f"{hidden}\n\n[^a]: [A](/a.md)", {"r"})
     assert len(lines) == 2
 
 
@@ -224,7 +226,7 @@ def test_no_line_shaped_like_a_definition_passes(body):
     """Even in code: where a code block ends is the renderer's call, not ours."""
     cleaned = strip_definitions(body)
     assert "definition" in (check_markers(cleaned, 1) or "")
-    assert footnotes(body)[1]
+    assert footnotes(body, {"r"})[1]
 
 
 def test_definitions_at_the_end_are_dropped_and_a_claim_is_not():
@@ -276,7 +278,7 @@ def test_a_line_that_introduces_something_needs_no_citation(body):
 
 def test_what_kbforge_writes_itself_is_not_read_as_a_citation():
     body = "\n# SiC [^1] `prices\n\nFell.[^r:a]\n\n`[^:/]+` \\[^2\\]\n"
-    refs, lines = footnotes(body)
+    refs, lines = footnotes(body, {"r"})
     assert (refs, lines) == ({"r:a"}, [])
 
 
@@ -324,3 +326,63 @@ def test_a_renderer_agrees_with_every_body_that_passes():
             bare = "BARE" in paragraph[0] and "footnote-ref" not in paragraph[0]
             assert not bare or paragraph[0].rstrip("* ").endswith(":"), body
     assert passed > 200
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "Names match `[^a-zA-Z0-9:_-]`.[^1] Rose.[^2]",
+        "Both:[^1][^2]\n\n```\nre.sub(r'[^\\w:.-]', '', s)\n```",
+    ],
+)
+def test_a_pattern_with_a_colon_is_not_a_citation(body):
+    """It passed the check, and then the law stopped the whole source."""
+    assert check_markers(body, 2) is None
+    text, cited = resolve_markers(body, [A, B])
+    assert footnotes(text, systems(cited))[0] == {label(i) for i in cited}
+
+
+def test_a_label_of_a_cited_system_is_still_a_citation():
+    assert footnotes("Fell.[^r:zz]", {"r"})[0] == {"r:zz"}
+
+
+@pytest.mark.parametrize("url", ["https://e.com/r", "www.e.com", "https://e.com/r."])
+def test_a_marker_after_a_bare_url_stays_out_of_its_link(url):
+    """GitHub links a bare URL up to the next space, footnote included."""
+    text, _ = resolve_markers(f"See {url}[^1][^2]", ["r:a", "r:b"])
+    assert text == f"See {url} [^r:a][^r:b]"
+
+
+@pytest.mark.parametrize(
+    ("body", "named"),
+    [
+        ("SiC fell 90%.\n---\n\nFell.[^1]", "SiC fell 90%"),
+        ("| Q | P |\n|---|\n| Q1 | -6%[^1] |", "|---|"),
+        ("Fell.[^1]\n\n- [ ] [^1]: word", "definitions"),
+        ("Fell.[^1] Rose.[^ 2]", "[^ 2]"),
+        ("Fell [^1](2025).", "("),
+    ],
+)
+def test_what_would_render_wrong_is_refused(body, named):
+    assert named in (check_markers(body, 2) or "")
+
+
+@pytest.mark.parametrize(
+    "body", ["The report says:\n\n> Fell 3%.[^1]", "Fell.[^1]\n\n<br>\n\nRose.[^2]"]
+)
+def test_a_quote_s_introduction_and_a_lone_break_pass(body):
+    assert check_markers(body, 2) is None
+
+
+@pytest.mark.parametrize("space", ["\u3000", "\u00a0", "\u202f", "\u2028"])
+def test_an_id_with_an_unusual_space_can_be_cited(space):
+    line = definition(f"r:x{space}y.md", "T")
+    assert definition_target(line) == (
+        label(f"r:x{space}y.md"),
+        concept_path(f"r:x{space}y.md"),
+    )
+
+
+def test_a_note_defined_outside_the_extract_is_still_a_note():
+    whole = "Fell.[^a]\n\n[^a]: Survey."
+    assert plain_notes("Fell.[^a]", whole) == "Fell.(note a)"

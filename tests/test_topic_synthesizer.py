@@ -117,7 +117,7 @@ def test_short_documents_are_read_whole_with_no_extra_call():
     front = _front(p)
     assert front["title"] == "SiC prices" and front["type"] == "topic"
     assert front["description"] == "What reports say."
-    assert front["generated"]["by"] == "kbforge/deepseek-v4-flash"
+    assert front["generated"]["by"] == "kbforge/deepseek-v4.1-flash-1214"
     assert [s["id"] for s in front["sources"]] == [TOPIC, "reports:a.md", "news:b"]
     assert "written from 2 documents: 2 in full, 0 from extracts" in _notes(p)
 
@@ -379,3 +379,37 @@ def test_a_passage_picked_twice_does_not_use_the_budget_twice():
     model = Model(reads=[twice])
     _run(_synth(model, max_source_chars=6000), [_long(1, lines=240)])
     assert len(model.read_prompts) == 2, "asked again to select less"
+
+
+def test_a_footnote_in_the_brief_reaches_the_writer_as_words():
+    model = Model()
+    brief = _doc(TOPIC, "How did prices move?[^2]", "SiC", type="topic")
+    _run(_synth(model), [_doc("r:a", "x"), _doc("r:b", "y")], brief)
+    assert "How did prices move?(note 2)" in model.page_prompts[0]
+
+
+def test_text_under_the_repeated_title_is_checked_as_it_ships():
+    """Dropping the title un-indents what follows, which is then a paragraph."""
+    title = BRIEF.title
+    bad = {"description": "D.", "body": f"# {title}\n\n    Fell 90%.\n\nRose.[^1]"}
+    good = {"description": "D.", "body": "Rose.[^1]"}
+    model = Model(pages=[bad, good])
+    p = _run(_synth(model), [_doc("r:a", "x")])
+    assert "Fell 90%" not in p.files[PATH]
+
+
+def test_a_label_copied_from_a_document_is_asked_for_again():
+    """Only kbforge writes labels; one it did not write would stop the source."""
+    bad = {"description": "D.", "body": "Fell.[^1] Rose `[^r:zz]`.[^1]"}
+    good = {"description": "D.", "body": "Fell.[^1]"}
+    p = _run(_synth(Model(pages=[bad, good])), [_doc("r:a", "x")])
+    assert "Rose" not in p.files[PATH]
+
+
+def test_a_note_whose_definition_was_not_extracted_is_still_words():
+    filler = "\n".join(f"Filler line {n}." for n in range(400))
+    doc = _doc("r:a", f"{filler}\nFINDING: fell.[^s]\n{filler}\n\n[^s]: Survey.")
+    model = Model()
+    _run(_synth(model, max_source_chars=6000), [doc])
+    assert "FINDING: fell.(note s)" in model.page_prompts[0]
+    assert "[^s]: Survey" not in model.page_prompts[0]

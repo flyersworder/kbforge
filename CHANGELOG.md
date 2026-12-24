@@ -23,9 +23,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   field used to drop the phrase, so a rule that named one matched nothing by it;
   after upgrading it can match, and rebuild the concepts it now grounds. Two list
   fields in one phrase still drop it.
+- **The default model is `deepseek/deepseek-v4.1-flash-1214`** (was
+  `deepseek/deepseek-v4-flash`) and `max_tokens` defaults to 8192 (was 4096), which
+  the new model needs for long concepts. Published concepts are rewritten only when
+  their source changes. Set `model:` to keep the old one.
+- `describe` asks for a shorter sentence than `description_max_chars` allows, so a
+  model that overshoots a little no longer fails the run.
 - A review request names all documents one rule and phrase matched on one line, and
-  leaves out notes past 60,000 characters, saying how many: GitHub refuses a longer
-  body, and the next run then failed the same way.
+  is cut to 60,000 characters, notes first, saying so: GitHub refuses a longer body,
+  and the next run then failed the same way.
+
+### Fixed
+
+- With a recent pydantic-ai, a failed model answer was reported without what was
+  wrong with it.
+- A definition or `## Related` link to an id holding a non-ASCII space (`U+3000`,
+  `U+00A0`) was cut short.
 
 ## [0.18.0] - 2026-12-24
 

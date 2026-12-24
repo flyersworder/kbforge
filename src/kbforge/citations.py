@@ -8,6 +8,7 @@ document supports a claim, but never invent one."""
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from functools import cache
 from typing import TYPE_CHECKING
 from urllib.parse import unquote
@@ -23,7 +24,8 @@ if TYPE_CHECKING:
 _REF = re.compile(r"\[\^([^\]\n]*)\]")
 _NUMBERED = re.compile(r"\[\^(\d+)\]")
 _DEFINITION = re.compile(
-    r"^[ \t]*(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]*)*\[\^[^\]\n]*\]:.*$", re.MULTILINE
+    r"^[ \t]*(?:(?:>|[-*+]|\d{1,9}[.)]|\[[ xX]\])[ \t]*)*\[\^[^\]\n]*\]:.*$",
+    re.MULTILINE,
 )
 """Any line that could render as a definition, inside a quote, a list item or
 code too. The first definition of a label wins, so one kbforge did not write
@@ -31,7 +33,12 @@ would replace its link."""
 _TRAILING = re.compile(r" {0,3}\[\^[^\]]*\]:")
 _NEWLINES = re.compile("\r\n?|[\v\f\x1c\x1d\x1e\x85\u2028\u2029]")
 _BREAK = re.compile(r"<br\s*/?>", re.IGNORECASE)
-_LISTED = ("bullet_list_open", "ordered_list_open", "table_open", "fence", "code_block")
+_LISTED = (
+    *("bullet_list_open", "ordered_list_open", "blockquote_open"),
+    *("table_open", "fence", "code_block"),
+)
+_RULE = re.compile(r"^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t:|-]*)?$", re.MULTILINE)
+_URL_MARKER = re.compile(r"((?:https?://|ftp://|www\.)\S*?)(?=\[\^\d)", re.IGNORECASE)
 
 
 @cache
@@ -55,11 +62,12 @@ def strip_definitions(body: str) -> str:
     return "\n".join(lines).strip("\n").rstrip()
 
 
-def plain_notes(text: str) -> str:
+def plain_notes(text: str, whole: str = "") -> str:
     """A source's own footnotes as words. The writer cites with the same syntax,
     so a sentence copied with its `[^2]` would cite our document 2. A label that is
-    neither a number nor defined here is left alone: `[^a-z]` is a pattern."""
-    defined = {m[1] for m in re.finditer(r"\[\^([^\]\n]*)\]:", text)}
+    neither a number nor defined, here or in the `whole` document an extract is
+    from, is left alone: `[^a-z]` is a pattern."""
+    defined = {m[1] for m in re.finditer(r"\[\^([^\]\n]*)\]:", f"{text}\n{whole}")}
     return _REF.sub(
         lambda m: f"(note {m[1]})" if m[1].isdigit() or m[1] in defined else m[0], text
     )
@@ -71,7 +79,8 @@ def _cites(*tokens: Token) -> bool:
 
 def _claims(tokens: list[Token]) -> list[tuple[str, bool]]:
     """Every paragraph, list item text and table, and whether it cites. A line
-    ending in a colon that introduces a list, table or code is not a claim."""
+    ending in a colon that introduces a list, quote, table or code is not a claim.
+    A paragraph with `---` under it is a heading to a parser, and a claim here."""
     out: list[tuple[str, bool]] = []
     table: list[Token] | None = None
     for i, token in enumerate(tokens):
@@ -82,7 +91,9 @@ def _claims(tokens: list[Token]) -> list[tuple[str, bool]]:
             table = None
         elif token.type == "inline" and table is not None:
             table.append(token)
-        elif token.type == "inline" and tokens[i - 1].type == "paragraph_open":
+        elif token.type == "inline" and (
+            tokens[i - 1].type == "paragraph_open" or tokens[i - 1].markup in ("-", "=")
+        ):
             text = " ".join(token.content.split())
             introduces = text.rstrip("*_ ").endswith((":", "："))
             following = [t.type for t in tokens[i + 2 : i + 3]]
@@ -106,7 +117,8 @@ def check_markers(body: str, documents: int) -> str | None:
     tokens = tokens[: ends[0]]
     inline = [c for t in tokens for c in t.children or []]
     if any(
-        t.type in ("html_block", "html_inline") and not _BREAK.fullmatch(t.content)
+        t.type in ("html_block", "html_inline")
+        and not _BREAK.fullmatch(t.content.strip())
         for t in [*tokens, *inline]
     ):
         return "write plain markdown: no HTML except <br>; write a bare < as &lt;."
@@ -116,7 +128,7 @@ def check_markers(body: str, documents: int) -> str | None:
         for c in inline
         if c.type == "text"
         for m in _REF.finditer(c.content)
-        if m[1][:1].isdigit()
+        if m[1].strip()[:1].isdigit()
     ]
     if bad := sorted({m for m in [*found, *malformed] if m not in known}):
         listed = ", ".join(f"[^{m}]" for m in bad)
@@ -125,7 +137,17 @@ def check_markers(body: str, documents: int) -> str | None:
             f"[^1] to [^{documents}]; for two documents write [^1][^2]."
         )
     if len(found) != len(_NUMBERED.findall(body)):
-        return "a [^n] is inside code or escaped, where it cites nothing; move it out."
+        return (
+            "a [^n] is inside code, escaped or right before a (, where it cites "
+            "nothing; move it."
+        )
+    if any(
+        "|" in m[0]
+        for t in tokens
+        if t.type == "inline"
+        for m in _RULE.finditer(t.content)
+    ):
+        return "a table is broken: its |---| row needs one cell for each column."
     if not found:
         return "the body cites nothing; end each claim with its document's [^n]."
     if bare := [text for text, cites in _claims(tokens) if not cites]:
@@ -147,7 +169,8 @@ def resolve_markers(body: str, doc_ids: list[str]) -> tuple[str, list[str]]:
         cited[doc_id] = None
         return f"[^{label(doc_id)}]"
 
-    return _NUMBERED.sub(resolve, body), list(cited)
+    # A forge links a bare URL up to the next space, a marker after it included.
+    return _NUMBERED.sub(resolve, _URL_MARKER.sub(r"\1 ", body)), list(cited)
 
 
 def definition(doc_id: str, title: str = "") -> str:
@@ -175,14 +198,15 @@ def with_citations(proposal: ProposedChange, titles: dict[str, str]) -> None:
         proposal.files[path] = f"{body}\n\n" + "\n".join(lines) + "\n"
 
 
-_LABEL = re.compile(r"[^\s/:]+:\S+")
+def systems(doc_ids: Iterable[str]) -> set[str]:
+    return {label(i).partition(":")[0] for i in doc_ids}
 
 
-def footnotes(body: str) -> tuple[set[str], list[str]]:
-    """The labels a body refers to, and its definition lines in order. A label
-    kbforge writes is a doc_id, so anything else in `[^…]` is text: a title that
-    holds one, or a pattern in code."""
+def footnotes(body: str, of: set[str]) -> tuple[set[str], list[str]]:
+    """The labels a body refers to, and its definition lines in order. Only labels
+    of the systems `of` count: a pattern in code (`[^a-z:]`) or a title may look
+    like one, and without a definition it renders as the text it is."""
     text = _NEWLINES.sub("\n", body)
     lines = [m[0] for m in _DEFINITION.finditer(text)]
     refs = set(_REF.findall(_DEFINITION.sub("", text)))
-    return {r for r in refs if _LABEL.fullmatch(r)}, lines
+    return {r for r in refs if ":" in r and r.partition(":")[0] in of}, lines

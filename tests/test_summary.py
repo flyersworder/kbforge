@@ -116,6 +116,37 @@ def test_a_body_too_long_for_a_forge_drops_notes_and_says_so():
     notes = [f"concepts/a/{n}/overview.md: {'x' * 200}" for n in range(1000)]
     text = summary_md(ChangeSummary(claims_added=["a.md"], grounding_notes=notes))
     assert len(text) < 65536 and "- a.md" in text and notes[0] in text
-    assert "more notes not shown" in text
+    assert "not shown, for length" in text
     short = summary_md(ChangeSummary(grounding_notes=notes[:3]))
     assert "not shown" not in short
+
+
+def test_what_a_reviewer_must_act_on_outlives_the_bulk():
+    bulk = [f"concepts/a/{n}/overview.md: grounded {'x' * 250}" for n in range(1000)]
+    act = "concepts/a/x/overview.md: cites b; merge that system's request first"
+    act += f", or the links to it dangle {'.' * 300}"
+    huge = f"concepts/a/y/overview.md: {'y' * 70_000}"
+    body = summary_md(ChangeSummary(grounding_notes=[huge, *bulk, act]))
+    assert len(body) <= 60_000
+    assert f"- {act}\n" in body and huge not in body
+    assert body.count("- concepts/a/") > 150, "one long note does not hide the rest"
+
+
+@pytest.mark.parametrize("field", ["claims_added", "gaps_flagged"])
+def test_every_section_counts_towards_the_limit(field):
+    many = [f"concepts/a/{n}/overview.md{' ' + 'x' * 60}" for n in range(1500)]
+    summary = ChangeSummary(claims_removed=["concepts/a/gone/overview.md"])
+    setattr(summary, field, many)
+    body = summary_md(summary)
+    assert len(body) <= 60_000 and "not shown, for length" in body
+    assert "concepts/a/gone/overview.md" in body
+
+
+def test_a_later_run_still_says_that_something_was_left_out():
+    bulk = [f"concepts/a/{n}/overview.md: {'x' * 250}" for n in range(1000)]
+    paths = [f"concepts/a/{n}/overview.md" for n in range(3000)]
+    first = summary_md(ChangeSummary(claims_added=paths, grounding_notes=bulk))
+    new = ChangeSummary(claims_added=["concepts/a/z/overview.md"])
+    again = summary_md(merge_summaries(parse_summary_md(first), new, set()))
+    assert again.count("not shown, for length") == first.count("not shown, for length")
+    assert "concepts/a/z/overview.md" in again and len(again) <= 60_000

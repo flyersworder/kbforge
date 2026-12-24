@@ -1841,7 +1841,10 @@ uncited or a link goes elsewhere. So a markdown parser decides, not patterns
 (`markdown-it-py`, part of the `llm` extra): matching patterns was tried, and
 random bodies kept finding pages the two read differently. The model is asked again
 for a definition of its own, raw HTML, an open code block, or a marker inside code.
-The law itself needs no parser, so it runs without the extra. A source's own `[^2]`
+The law itself needs no parser, so it runs without the extra; it reads a label as
+one only when its system is one the page cites, since a pattern in code can look
+like any other. A bare URL gets a space before its marker, because GitHub links up
+to the next one. A source's own `[^2]`
 reaches the writer as `(note 2)`, so a copied sentence cannot cite document 2 by
 accident.
 
@@ -1853,8 +1856,8 @@ skipping it would leave an earlier version, citing documents that no longer
 match, in the bundle.
 
 Both calls run with thinking off. `max_tokens` counts a model's private
-reasoning, and measured on this repository's docs a third of the reading calls
-spent all 4,096 tokens there and answered nothing; without it none of 44 failed.
+reasoning, and measured on this repository's docs a third to a half of the reading
+calls spent 4,096 tokens there and answered nothing; without it none failed.
 A model that always thinks ignores the setting and may need a larger
 `max_tokens`.
 

@@ -21,7 +21,7 @@ SPEC_EXAMPLE = """\
 state_dir: .kbforge
 synthesizer:
   name: llm
-  model: deepseek/deepseek-v4-flash
+  model: deepseek/deepseek-v4.1-flash-1214
   instructions: |
     Write for application managers.
 publisher:
@@ -44,7 +44,7 @@ sources:
   handbook:
     connector: local_files
     config: { path: ./handbook }
-    synthesizer: { name: describe, model: deepseek/deepseek-v4-flash }
+    synthesizer: { name: describe, model: deepseek/deepseek-v4.1-flash-1214 }
 """
 
 
@@ -65,7 +65,9 @@ def test_loads_the_spec_example(tmp_path):
     chunking = p.sources["docs"].chunking
     assert override is not None and chunking is not None
     assert override.name == "describe"
-    assert (p.synthesizer.model_extra or {})["model"] == "deepseek/deepseek-v4-flash"
+    assert (p.synthesizer.model_extra or {})[
+        "model"
+    ] == "deepseek/deepseek-v4.1-flash-1214"
     assert chunking.max_concepts == 40
     assert p.publisher.name == "github"
 

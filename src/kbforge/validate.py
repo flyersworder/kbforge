@@ -15,7 +15,7 @@ from datetime import datetime
 import yaml
 
 from kbforge.canonical import is_blank as _blank
-from kbforge.citations import definition_target, footnotes
+from kbforge.citations import definition_target, footnotes, systems
 from kbforge.models import ConceptFrontmatter, ProposedChange, resource_key
 from kbforge.related import body_of, section_targets
 from kbforge.synthesize import OKF_RESERVED, concept_path, label
@@ -549,7 +549,7 @@ def _check_citations(proposal: ProposedChange) -> list[Failure]:
 
         content = proposal.files[path]
         labels = {label(i) for i in doc_ids}
-        refs, lines = footnotes(body_of(content))
+        refs, lines = footnotes(body_of(content), systems(doc_ids))
         entries = _parse_frontmatter(content).get("sources")
         ids = [e.get("id") for e in (entries or [])[1:] if isinstance(e, dict)]
         for ref in sorted(refs - labels):

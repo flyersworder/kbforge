@@ -34,7 +34,7 @@ def link_text(text: str) -> str:
 def link_target(path: str) -> str:
     return "".join(
         "".join(f"%{b:02X}" for b in c.encode("utf-8"))
-        if c in _UNSAFE or ord(c) < 0x21 or ord(c) == 0x7F
+        if c in _UNSAFE or c.isspace() or ord(c) < 0x21 or ord(c) == 0x7F
         else c
         for c in path
     )

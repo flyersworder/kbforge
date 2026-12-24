@@ -76,7 +76,7 @@ uv run kbforge run \
   --mirror .kbforge/mirror --out .kbforge/out --state .kbforge/state
 ```
 
-Add `--synthesizer llm --llm-set model=deepseek/deepseek-v4-flash` (with
+Add `--synthesizer llm --llm-set model=deepseek/deepseek-v4.1-flash-1214` (with
 `kbforge[llm]` and `OPENROUTER_API_KEY`) to turn each issue into a synthesized concept
 instead of the verbatim stub.
 

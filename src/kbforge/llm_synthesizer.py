@@ -20,7 +20,6 @@ if TYPE_CHECKING:
     # kbforge[llm] stays optional. `from __future__ import annotations` (above)
     # means these names are never evaluated outside a type checker.
     from pydantic_ai import Agent
-    from pydantic_ai.messages import RetryPromptPart
     from pydantic_ai.models import Model
 
 
@@ -63,7 +62,7 @@ def actor_for(model: str) -> str:
     §7 fixes a two-part `<producer>/<version>` form, and the spec's own example
     (`reference_agent/gemini-2.5-pro`) puts the model in the version slot. Model
     ids are routinely provider-qualified — the default below is
-    `deepseek/deepseek-v4-flash` — so interpolating one whole yields a
+    `deepseek/deepseek-v4.1-flash-1214` — so interpolating one whole yields a
     three-segment actor that a consumer splitting on `/` reads as the producer
     "kbforge/deepseek". Only the last segment names the model, so only the last
     segment goes in the version slot."""
@@ -72,13 +71,13 @@ def actor_for(model: str) -> str:
 
 @dataclass
 class LLMConfig:
-    model: str = "deepseek/deepseek-v4-flash"
+    model: str = "deepseek/deepseek-v4.1-flash-1214"
     api_base: str = "https://openrouter.ai/api/v1"
     api_key_env: str = "OPENROUTER_API_KEY"
-    # Output tokens per concept. 1500 truncated the tool call inside `body` for
-    # a long source (~1,800 needed at max_source_chars), and the provider still
-    # reported finish_reason=tool_call, so nothing said why (#35).
-    max_tokens: int = 4096
+    # Output tokens per concept, a model's private reasoning included. 1500 and
+    # then 4096 truncated the tool call inside `body` for a long source, and the
+    # provider still reported finish_reason=tool_call, so nothing said why (#35).
+    max_tokens: int = 8192
     temperature: float = 0.0
     max_source_chars: int = 24000
     output_mode: str = "tool"
@@ -132,6 +131,12 @@ def _strip_title_heading(body: str, title: str) -> str:
     return body
 
 
+def _can_stop_thinking(config: LLMConfig) -> bool:
+    return config.model.rsplit("/", 1)[-1].startswith(
+        ("deepseek-v4", "deepseek-flash", "deepseek-pro")
+    )
+
+
 def build_agent(
     config: LLMConfig,
     output: type[BaseModel],
@@ -154,6 +159,9 @@ def build_agent(
     if model is None:
         model = OpenAIChatModel(
             config.model,
+            # pydantic-ai drops `thinking` for a model it does not know, and it
+            # knows these only up to v4.0.
+            profile={"supports_thinking": True} if _can_stop_thinking(config) else None,
             provider=LiteLLMProvider(
                 api_base=config.api_base,
                 api_key=os.environ.get(config.api_key_env),
@@ -178,7 +186,7 @@ def build_agent(
     )
 
 
-def _retry_reason(part: RetryPromptPart) -> str:
+def _retry_reason(part: Any) -> str:
     """The last retry's problem, compact and never carrying `input` — a
     validation error's `input` echoes the model's own field value back
     (potentially the whole body it wrote), which `SynthesisError` must not
@@ -234,7 +242,10 @@ def _run_agent(
                     for m in messages
                     if isinstance(m, ModelRequest)
                     for p in m.parts
+                    # A newer pydantic-ai records a rejected output as the
+                    # tool's own return.
                     if isinstance(p, RetryPromptPart)
+                    or getattr(p, "outcome", None) == "retried"
                 ]
                 # The last retry prompt says what was wrong (a tag outside the
                 # vocabulary, a description over the cap); `exc` only says
@@ -353,7 +364,7 @@ _DESCRIBE_INSTRUCTIONS = (
     "You describe one source document for a knowledge-base index. Write ONLY "
     "from the provided text; add no outside knowledge and invent no facts. "
     "Return `description`: ONE sentence, on one line, saying what the document "
-    "is and what it covers, so a reader can decide whether to open it."
+    "is and what it covers, so a reader can decide whether to open it. "
 )
 
 
@@ -409,6 +420,12 @@ class DescribedConcept(BaseModel):
     tags: list[str] = Field(default_factory=list)
 
 
+def _length_hint(cap: int) -> str:
+    """Asks for less than `cap`: a model counts characters badly, and one that
+    lands just over it does so again on every retry."""
+    return f"Keep it under {max(1, cap * 2 // 3)} characters."
+
+
 def _description_problem(text: str, cap: int) -> str | None:
     """What is wrong with a description, or None. Shared by `_check` (a fresh
     model answer) and `_cached` (a stored one) so a description that would
@@ -426,7 +443,9 @@ def _description_problem(text: str, cap: int) -> str | None:
 
 
 def _describe_instructions(config: DescribeConfig) -> str:
-    parts = [_DESCRIBE_INSTRUCTIONS]
+    parts = [
+        _DESCRIBE_INSTRUCTIONS + _length_hint(config.description_max_chars),
+    ]
     if config.allowed_tags:
         parts.append(
             "Return `tags`: the tags from this list that apply, spelled exactly "

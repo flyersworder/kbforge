@@ -240,7 +240,7 @@ def test_run_llm_synthesizer_offline(tmp_path: Path, capsys, monkeypatch):
             "--synthesizer",
             "llm",
             "--llm-set",
-            "model=deepseek/deepseek-v4-flash",
+            "model=deepseek/deepseek-v4.1-flash-1214",
             *_plumbing(tmp_path),
         ]
     )

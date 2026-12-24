@@ -1020,7 +1020,7 @@ publisher: {{ name: dry-run }}
 # To write with a model (set OPENROUTER_API_KEY, or add `api_base:` for a gateway):
 # synthesizer:
 #   name: llm
-#   model: deepseek/deepseek-v4-flash
+#   model: deepseek/deepseek-v4.1-flash-1214
 
 # To open review requests on GitHub (kbforge never merges them):
 # publisher:

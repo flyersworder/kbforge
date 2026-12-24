@@ -82,7 +82,7 @@ printed and nothing runs), 3 if another run holds the lock, and 0 otherwise.
 # kbforge.yaml: one knowledge base
 synthesizer:                        # default: stub (no model)
   name: llm
-  model: deepseek/deepseek-v4-flash
+  model: deepseek/deepseek-v4.1-flash-1214
   instructions: |
     Write for application managers. Prefer the product's own terms.
 
@@ -108,7 +108,7 @@ sources:                            # run in this order
     connector: local_files
     config: { path: ./handbook, system: handbook }
     chunking: { max_concepts: 40 }
-    synthesizer: { name: describe, model: deepseek/deepseek-v4-flash }
+    synthesizer: { name: describe, model: deepseek/deepseek-v4.1-flash-1214 }
 ```
 
 - **Paths are relative to the file.** State lives under `state_dir` (default
@@ -172,7 +172,7 @@ sources:
   topics:
     connector: local_files
     config: { path: ./topics, system: topics }
-    synthesizer: { name: topic, model: deepseek/deepseek-v4-flash }
+    synthesizer: { name: topic, model: deepseek/deepseek-v4.1-flash-1214 }
 
 grounding:
   rules:
@@ -363,7 +363,7 @@ kbforge run --connector local_files --set path=./docs \
   --mirror .kbforge/mirror --out .kbforge/out --state .kbforge/state
 
 kbforge run --connector git_commits --set repo=. \
-  --synthesizer llm --llm-set model=deepseek/deepseek-v4-flash \
+  --synthesizer llm --llm-set model=deepseek/deepseek-v4.1-flash-1214 \
   --llm-set 'instructions="Write for application managers."' \
   --publisher github --publish-set repo=acme/knowledge-base \
   --mirror .kbforge/mirror --out .kbforge/out --state .kbforge/state
