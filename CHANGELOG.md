@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Grounding rules match much faster** (#30): a run looks up which documents hold a
+  phrase's words and searches only those. 500 concepts against 2,000 documents of
+  about 10 KB took minutes on every run, a no-op included, and now take about a
+  second. What a rule selects is unchanged.
+
 ## [0.19.0] - 2026-12-24
 
 ### Added
