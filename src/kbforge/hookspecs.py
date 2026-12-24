@@ -82,3 +82,14 @@ class PublisherSpec(ABC):
         Read-only. Optional: only chunked runs (`--chunking`) and `kbforge redo`
         call it, and both refuse a publisher without it, because appending the
         next chunk to an open request is what chunking exists to prevent."""
+
+    @hookspec
+    def kbforge_published_paths(
+        self, branch_hint: str, config: dict
+    ) -> frozenset[str] | None:
+        """Bundle-relative paths of every file on the target branch, and on
+        `branch_hint`'s branch while its review request is open. Read-only.
+        Optional: a run with something to publish asks, to refuse writing beside
+        files still at the pre-0.18.0 paths; without it the run goes ahead and
+        the review note says the check did not happen, as it does for None. Raise
+        TreeListingTruncatedError rather than return part of a listing."""

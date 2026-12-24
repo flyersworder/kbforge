@@ -580,3 +580,65 @@ def test_publisher_open_request_resolves_the_branch_and_asks_the_client(monkeypa
         GitHubPublisher().kbforge_open_request("sync/sys", {"repo": "acme/kb"}) is None
     )
     assert seen == ["sync/sys"]
+
+
+def test_list_paths_resolves_the_ref_to_its_tree(monkeypatch):
+    monkeypatch.setenv("GITHUB_TOKEN", "t")
+    client, transport = _client(
+        {
+            ("GET", "/repos/acme/kb/commits/sync/a"): {
+                "sha": "c1",
+                "commit": {"tree": {"sha": "t1"}},
+            },
+            ("GET", "/repos/acme/kb/git/trees/t1?recursive=1"): {
+                "tree": [
+                    {"path": "concepts", "type": "tree"},
+                    {"path": "concepts/x.md", "type": "blob"},
+                ],
+                "truncated": False,
+            },
+        }
+    )
+    assert client.list_paths("sync/a") == {"concepts/x.md"}
+    assert {c["method"] for c in transport.calls} == {"GET"}
+
+
+def test_list_paths_raises_on_a_truncated_listing(monkeypatch):
+    monkeypatch.setenv("GITHUB_TOKEN", "t")
+    client, _ = _client(
+        {
+            ("GET", "/repos/acme/kb/commits/main"): {
+                "sha": "c1",
+                "commit": {"tree": {"sha": "t1"}},
+            },
+            ("GET", "/repos/acme/kb/git/trees/t1?recursive=1"): {
+                "tree": [],
+                "truncated": True,
+            },
+        }
+    )
+    with pytest.raises(TreeListingTruncatedError):
+        client.list_paths("main")
+
+
+def test_publisher_published_paths_resolves_the_branch_and_asks(monkeypatch):
+    monkeypatch.setenv("GITHUB_TOKEN", "t")
+
+    class _Client:
+        def __init__(self, cfg):
+            pass
+
+        def default_branch(self):
+            return "main"
+
+        def find_open_pr(self, branch):
+            assert branch == "sync/sys"
+            return None
+
+        def list_paths(self, ref):
+            return {"kb/concepts/x.md", "other.md"}
+
+    monkeypatch.setattr(github_module, "GitHubClient", _Client)
+    assert GitHubPublisher().kbforge_published_paths(
+        "sync/sys", {"repo": "acme/kb", "base_path": "kb"}
+    ) == {"concepts/x.md"}
