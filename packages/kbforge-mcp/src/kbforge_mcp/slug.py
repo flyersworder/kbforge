@@ -1,8 +1,8 @@
 """Reduce a server-supplied document id to a path-safe `native_id`.
 
 Server ids are frequently URLs. `synthesize.concept_path` builds a bundle path
-straight from `native_id` (`concepts/{stem}/overview.md`), so a raw URL renders
-to `concepts/https:/docs.aws.amazon.com/...`, and a `../..` id reaches
+straight from `native_id` (`concepts/{system}/{stem}/overview.md`), so a raw URL
+renders to `concepts/{system}/https:/docs.aws.amazon.com/...`, and a `../..` id reaches
 `safe_join` and dies as a PathError at publish time -- after synthesis, after
 tokens. Both are refused here instead.
 

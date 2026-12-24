@@ -104,9 +104,7 @@ def _change_files(
     """Widened sibling of `_change`, for scenarios that touch several files and/or
     remove some, in one run.
 
-    claims_removed is populated alongside files_removed so the review body a
-    real forge renders carries the '## Removed' heading — the spec asked for
-    that section and nothing was confirming a forge ever displays it."""
+    claims_removed is populated alongside files_removed, as the pipeline does."""
     return ProposedChange(
         branch_hint=branch,
         files=files,
@@ -134,6 +132,10 @@ def _gh_file(repo: str, ref: str, path: str) -> str:
 def _gh_open_prs(repo: str, branch: str) -> list[dict]:
     prs = _gh(repo, "/pulls?state=open&per_page=100")
     return [pr for pr in prs if pr["head"]["ref"] == branch]
+
+
+def _gh_merge(repo: str, number: int) -> None:
+    _cli("gh", "pr", "merge", str(number), "--squash", "--repo", repo)
 
 
 def _gh_tree(repo: str, ref: str) -> set[str]:
@@ -191,8 +193,8 @@ def test_pipeline_publishes_and_accumulates_across_runs(tmp_path):
             publish_config={"repo": repo, "base_path": base_path, "branch": branch},
         )
 
-    orders = f"{base_path}/concepts/orders/overview.md"
-    billing = f"{base_path}/concepts/billing/overview.md"
+    orders = f"{base_path}/concepts/local_files/orders/overview.md"
+    billing = f"{base_path}/concepts/local_files/billing/overview.md"
 
     # Run 1 — bootstrap. The whole chain runs: fetch, normalize, mirror, diff,
     # synthesize, validate, publish.
@@ -414,6 +416,9 @@ class _ForgeUnderTest:
     open_requests: Callable[[str, str], list[dict]]
     list_paths: Callable[[str, str], set[str]]
     body_key: str  # what the forge calls a review request's description
+    host: str
+    number_key: str
+    merge: Callable[[str, int], None]
 
 
 _FORGES = [
@@ -427,6 +432,9 @@ _FORGES = [
         open_requests=_gh_open_prs,
         list_paths=_gh_tree,
         body_key="body",
+        host="github.com",
+        number_key="number",
+        merge=_gh_merge,
     ),
     _ForgeUnderTest(
         label="gitlab",
@@ -438,6 +446,9 @@ _FORGES = [
         open_requests=_gl_open_mrs,
         list_paths=_gl_tree,
         body_key="description",
+        host="gitlab.com",
+        number_key="iid",
+        merge=_gl_merge,
     ),
 ]
 
@@ -480,13 +491,14 @@ def test_accumulates_across_runs_and_deletes_without_resurrection(
     assert f"{base_path}/{beta}" in paths, "listing did not see the branch's own files"
     assert f"{base_path}/{alpha}" not in paths, "alpha was not deleted"
 
-    # The review body must actually carry the '## Removed' section the spec
-    # asks for — rendered by a real forge, read back through its own CLI.
+    # The description covers the whole branch relative to its base (#43): alpha
+    # was added and removed inside this one request, so it is not in the diff
+    # and must not be claimed either way.
     open_reqs = forge.open_requests(repo, branch)
     assert len(open_reqs) == 1, f"expected one review request, got {len(open_reqs)}"
     body = open_reqs[0][forge.body_key] or ""
-    assert "## Removed" in body, f"review body has no Removed section: {body!r}"
-    assert alpha in body, f"review body does not name the removed path: {body!r}"
+    assert beta in body, f"review body lost an earlier run's concept: {body!r}"
+    assert alpha not in body, f"review body claims a path not in the diff: {body!r}"
 
     # Run 4 — an unrelated change must not resurrect alpha. Under the 0.3.0
     # model this reset the branch to base, where alpha still exists unmerged.
@@ -606,7 +618,7 @@ def test_grounding_drift_republishes_into_the_same_request(tmp_path):
     def _ticket(text):
         return _Conn("tickets", [_doc("tickets", "SVC0042", "Timeouts", text)])
 
-    checkout = f"{base_path}/concepts/checkout/overview.md"
+    checkout = f"{base_path}/concepts/wiki/checkout/overview.md"
 
     def _hashes_in(rendered):
         front = yaml.safe_load(rendered.split("---")[1])
@@ -715,3 +727,140 @@ def test_gitlab_chunks_wait_for_merge_and_redo_reproposes(tmp_path):
     [mr3] = _gl_open_mrs(repo, branch)
     assert mr3["iid"] != mr2["iid"], "redo must open a fresh request"
     assert concept_files() == chunk2, "the redone chunk must carry the same concepts"
+
+
+@pytest.mark.live
+@pytest.mark.parametrize("forge", _FORGES, ids=lambda f: f.label)
+def test_a_bundle_at_the_old_paths_is_refused_migrated_and_carried_on(
+    forge: _ForgeUnderTest, tmp_path, monkeypatch, capsys
+) -> None:
+    """The 0.18.0 upgrade against a real forge: a bundle published at the old
+    paths, the refusal, `migrate-paths` on a real clone, and the next change."""
+    from kbforge import grounding, links, llm_synthesizer, pipeline, synthesize
+    from kbforge.__main__ import main
+    from kbforge.connectors.local_files import LocalFilesConnector
+    from kbforge.layout import legacy_concept_path
+    from kbforge.links import LinksConfig
+    from kbforge.pipeline import Aborted, NoOp, Published, run
+
+    repo = _require(forge.repo_env)
+    _require(forge.token_env)
+    base_path = f"live/{RUN_ID}-paths-{forge.label}"
+    for system, body in (("a", "One."), ("b", "Two.")):
+        (tmp_path / system).mkdir()
+        (tmp_path / system / "readme.md").write_text(
+            f"---\ntitle: {system}\n---\n{body}\n", "utf-8"
+        )
+    (tmp_path / "b" / "two.md").write_text(
+        "---\ntitle: two\n---\nLinks across.\n", "utf-8"
+    )
+    (tmp_path / "a" / "readme.md").rename(tmp_path / "a" / "one.md")
+
+    across = LinksConfig.model_validate({"links": {"b:two.md": ["a:one.md"]}})
+
+    def sync(system: str):
+        return run(
+            LocalFilesConnector(),
+            forge.make_publisher(),
+            config={"path": str(tmp_path / system), "system": system},
+            mirror=str(tmp_path / "mirror"),
+            state_dir=str(tmp_path / "state"),
+            publish_config={
+                "repo": repo,
+                "base_path": base_path,
+                "branch": f"sync/{RUN_ID}-paths-{forge.label}-{system}",
+            },
+            links_config=across,
+        )
+
+    def merge(branch: str) -> None:
+        [request] = forge.open_requests(repo, branch)
+        forge.merge(repo, request[forge.number_key])
+
+    def publish_and_merge(system: str) -> None:
+        result = sync(system)
+        assert isinstance(result, Published), result
+        assert result.notes == []
+        merge(f"sync/{RUN_ID}-paths-{forge.label}-{system}")
+
+    def bundle() -> set[str]:
+        prefix = f"{base_path}/"
+        paths = forge.list_paths(repo, "main")
+        return {p.removeprefix(prefix) for p in paths if p.startswith(prefix)}
+
+    with monkeypatch.context() as old_layout:
+        for module in (synthesize, pipeline, links, grounding, llm_synthesizer):
+            old_layout.setattr(module, "concept_path", legacy_concept_path)
+        publish_and_merge("a")
+        publish_and_merge("b")
+    assert bundle() == {
+        "concepts/one/overview.md",
+        "concepts/readme/overview.md",
+        "concepts/two/overview.md",
+    }
+
+    # Unchanged is still a no-op; a change is refused.
+    assert isinstance(sync("a"), NoOp)
+    (tmp_path / "a" / "one.md").write_text("---\ntitle: a\n---\nEdited.\n", "utf-8")
+    refused = sync("a")
+    assert isinstance(refused, Aborted), refused
+    assert [f.law for f in refused.failures] == ["old-bundle-paths"]
+
+    # The token stays in the environment: out of argv, the clone's config and
+    # any credential store the machine has.
+    helper = f'!f() {{ echo username=oauth2; echo "password=${forge.token_env}"; }}; f'
+    git = ("git", "-c", "credential.helper=", "-c", f"credential.helper={helper}")
+    clone = str(tmp_path / "clone")
+    url = f"https://{forge.host}/{repo}.git"
+    _cli(*git, "clone", "-q", "--depth", "1", url, clone)
+    assert main(["migrate-paths", "--bundle", f"{clone}/{base_path}"]) == 0
+    assert "Moved 3 concepts" in capsys.readouterr().out
+    branch = f"migrate/{RUN_ID}-{forge.label}"
+    me = ("-c", "user.name=kbforge live test", "-c", "user.email=live@example.invalid")
+    _cli("git", "-C", clone, "checkout", "-q", "-b", branch)
+    _cli("git", "-C", clone, "add", "-A")
+    _cli("git", "-C", clone, *me, "commit", "-qm", "Move to system-qualified paths")
+    _cli(*git, "-C", clone, "push", "-q", "origin", branch)
+    title = "Move to system-qualified paths"
+    if forge.label == "github":
+        _cli(
+            "gh",
+            "api",
+            f"repos/{repo}/pulls",
+            "-f",
+            f"title={title}",
+            "-f",
+            f"head={branch}",
+            "-f",
+            "base=main",
+        )
+    else:
+        _cli(
+            "glab",
+            "api",
+            "-X",
+            "POST",
+            f"projects/{quote(repo, safe='')}/merge_requests",
+            "-f",
+            f"title={title}",
+            "-f",
+            f"source_branch={branch}",
+            "-f",
+            "target_branch=main",
+        )
+    merge(branch)
+
+    # The same change now publishes, at the new path, beside nothing old.
+    publish_and_merge("a")
+    assert bundle() == {
+        "concepts/a/one/overview.md",
+        "concepts/b/readme/overview.md",
+        "concepts/b/two/overview.md",
+    }
+    two = forge.read_file(repo, "main", f"{base_path}/concepts/b/two/overview.md")
+    assert "- concepts/a/one/overview.md" in two
+    assert "](/concepts/a/one/overview.md)" in two
+    assert "Edited." in forge.read_file(
+        repo, "main", f"{base_path}/concepts/a/one/overview.md"
+    )
+    assert isinstance(sync("a"), NoOp) and isinstance(sync("b"), NoOp)

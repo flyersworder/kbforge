@@ -194,12 +194,10 @@ it is read at fetch time, out of band from the config, so the cursor slot and th
 `max_removed_fraction`'s guard stay intact. The empty-result guard always applies, even
 with the override set.
 
-**Ids can collide with another source's.** `concept_path` drops the system prefix, so a
-product id `42` and an application id `42` render the same file, and the pipeline aborts
-on the collision — numeric keys make this likely. Until bundle paths are system-qualified,
-give ids a kind prefix in the query itself (`'product-' || product_id AS kb_id`, or the
-`CONCAT` your dialect prefers) and use that column as `id`. No connector config is needed
-for this.
+**Ids need no kind prefix.** Since kbforge 0.18.0 the system is part of the bundle path,
+so a product id `42` and an application id `42` are two files. With an earlier kbforge
+they collide and the pipeline aborts. A prefix added in the query as a workaround can
+stay: removing it changes every document's id.
 
 **Ids differing only in case are one directory on a case-insensitive checkout.** `Foo` and
 `foo` render distinct `native_id`s but the same path on the default macOS or Windows

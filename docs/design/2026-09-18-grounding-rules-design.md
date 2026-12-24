@@ -272,5 +272,6 @@ review gate. None of these makes an untrusted page safe to publish unreviewed.
   kinds of documents within one system.
 - **A semantic link proposer** that writes suggested links as reviewable data
   feeding deterministic rules. It never runs at synthesis time.
-- **System-qualified bundle paths**, which would lift the "one shared `web`
-  system" constraint that made the concept-side rule the only workable shape.
+- **One system per search**, possible since kbforge 0.18.0 put the system in
+  bundle paths. The "one shared `web` system" constraint is what made the
+  concept-side rule the only workable shape.

@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**Breaking: every bundle path changes, and a published bundle has to be moved
+once.** Merge open kbforge requests, upgrade every machine that runs kbforge, run
+`kbforge migrate-paths` in a clean checkout of the bundle repository, and merge
+the result (README, "Upgrading to 0.18"). Until then a run with something to
+publish refuses with `[old-bundle-paths]`; one with nothing to publish is still a
+no-op, and no concept is regenerated.
+
+### Changed
+
+- **Bundle paths include the system:** `concepts/<system>/<id>/overview.md`, so
+  two sources can hold the same id (#42). `a` and `a.md` of one system still
+  collide. Id prefixes added in a query as a workaround can stay.
+- A system that cannot be a folder name (blank, `.`, `..`, `.git`, or holding `/`,
+  `\` or NUL) is a connector contract violation.
+- After a changed `system` and a `kbforge reset`, the next request removes the old
+  system's concepts as well as adding the new ones, so running once more under the
+  old system first is no longer needed.
+- `reset` of a source no longer in the project file names the bundle folder it
+  leaves behind, and `run` and `plan` print a note while such a source's documents
+  are still recorded.
+- Without a project file kbforge keeps no record of sources, so a changed `system`
+  now goes unnoticed there. The path collision used to stop that run.
+
+### Added
+
+- `kbforge migrate-paths [--bundle PATH]` moves a bundle to the new paths and
+  retargets kbforge's own links, offline and without a model. It commits nothing,
+  and lists every other mention of an old path instead of editing it.
+- `kbforge_published_paths`, an optional publisher hook that lists what is already
+  published. Without it a run publishes and says it could not check for files at
+  old paths.
+
 ## [0.17.0] - 2026-12-24
 
 ### Added

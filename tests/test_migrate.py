@@ -108,7 +108,7 @@ def _order_free(content: bytes) -> tuple:
 def test_a_migrated_bundle_equals_a_fresh_one(tmp_path, old_layout):
     src = tmp_path / "src"
     for system, name, text in (
-        ("a", "one", "---\ntitle: One\nrelations: ['a:deep/er.md']\n---\nOne.\n"),
+        ("a", "one", "---\ntitle: One\nrelations: ['deep/er.md']\n---\nOne.\n"),
         ("a", "deep/er", "---\ntitle: Er\n---\nDeep.\n"),
         ("b", "two", "---\ntitle: Two\nfamily: MOTIX\n---\nTwo.\n"),
     ):
@@ -130,6 +130,7 @@ def test_a_migrated_bundle_equals_a_fresh_one(tmp_path, old_layout):
     assert m.concepts == 3 and m.links > 0
     linked = migrated["concepts/a/one/overview.md"].decode()
     assert "concepts/b/two/overview.md" in linked
+    assert "concepts/a/deep/er/overview.md" in linked
 
 
 def test_a_second_run_finds_nothing():

@@ -340,14 +340,11 @@ query, say, still leaves rows the new query no longer returns as stale
 concepts with no tombstone; remove them by hand in the review repository. The
 root fix is in core (§9).
 
-### 6.5 Known limit: path collisions with other sources
+### 6.5 Path collisions with other sources: solved in core
 
-`concept_path` drops the system prefix (CLAUDE.md, "one bundle path, one
-owner"), so a product id `42` and an application id `42` render the same file,
-and the pipeline aborts on the collision. Numeric keys make this likely. Until
-bundle paths are system-qualified, give ids a kind prefix in the query itself —
-`'product-' || product_id AS kb_id`, or `CONCAT(...)` where the dialect
-prefers it — and use that column as `id`. No connector config is needed for this.
+Bundle paths left the system out until kbforge 0.18.0, so a product id `42` and an
+application id `42` rendered one file, and the workaround was a kind prefix in
+the query. The system is in the path now (architecture.md §5.4).
 
 ## 7. Errors and read-only posture
 
@@ -422,9 +419,8 @@ run the live suite, and record the result in the pull request.
   views rarely have a trustworthy change timestamp. Add it when a source is too
   large to snapshot, paired with a periodic full run for deletions.
 - **Relations between rows** (for example product → family as a concept link).
-  This needs a way to name the target source's `doc_id` from a column, and
-  concept links across sources hit the cross-system relation abort until paths
-  are system-qualified.
+  This needs a way to name the target source's `doc_id` from a column. Core
+  already accepts links across sources (architecture.md §7.4).
 - **Deletion memory across a query edit** (§6.4). Keying cursor slots by
   `system` rather than the whole config would keep the manifest through an
   edit. That is a core change to `_instance_key` affecting every connector
