@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-24
+
 ### Added
 
 - `local_files` and `git_commits` take an optional `system`, so one project can
@@ -963,7 +965,8 @@ production protocol.
   --set KEY=VALUE ...` resolves the connector from the registry and takes YAML-typed
   config, with no per-connector knowledge in the CLI.
 
-[Unreleased]: https://github.com/flyersworder/kbforge/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/flyersworder/kbforge/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/flyersworder/kbforge/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/flyersworder/kbforge/compare/v0.15.1...v0.16.0
 [0.15.1]: https://github.com/flyersworder/kbforge/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/flyersworder/kbforge/compare/v0.14.1...v0.15.0
