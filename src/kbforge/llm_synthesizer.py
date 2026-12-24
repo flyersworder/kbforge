@@ -186,6 +186,15 @@ def build_agent(
     )
 
 
+def _is_retry(part: Any) -> bool:
+    """A rejected answer: its own part in an older pydantic-ai, else the tool's return,
+    or feedback where the output mode calls no tool."""
+    return (
+        part.part_kind in ("retry-prompt", "retry-feedback")
+        or getattr(part, "outcome", None) == "retried"
+    )
+
+
 def _retry_reason(part: Any) -> str:
     """The last retry's problem, compact and never carrying `input` — a
     validation error's `input` echoes the model's own field value back
@@ -216,7 +225,7 @@ def _run_agent(
     the other document a call was about, `deps` is what its validator needs."""
     from pydantic_ai import capture_run_messages
     from pydantic_ai.exceptions import UnexpectedModelBehavior
-    from pydantic_ai.messages import ModelRequest, ModelResponse, RetryPromptPart
+    from pydantic_ai.messages import ModelRequest, ModelResponse
 
     with capture_run_messages() as messages:
         try:
@@ -242,10 +251,7 @@ def _run_agent(
                     for m in messages
                     if isinstance(m, ModelRequest)
                     for p in m.parts
-                    # A newer pydantic-ai records a rejected output as the
-                    # tool's own return.
-                    if isinstance(p, RetryPromptPart)
-                    or getattr(p, "outcome", None) == "retried"
+                    if _is_retry(p)
                 ]
                 # The last retry prompt says what was wrong (a tag outside the
                 # vocabulary, a description over the cap); `exc` only says

@@ -6,7 +6,7 @@ from pydantic import ValidationError
 pytest.importorskip("pydantic_ai")
 
 from pydantic_ai import Agent  # noqa: E402
-from pydantic_ai.messages import ModelResponse, ToolCallPart  # noqa: E402
+from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart  # noqa: E402
 from pydantic_ai.models import Model  # noqa: E402
 from pydantic_ai.models.function import AgentInfo, FunctionModel  # noqa: E402
 
@@ -14,6 +14,7 @@ from kbforge.llm_synthesizer import (  # noqa: E402
     _INSTRUCTIONS,
     LLMConfig,
     LLMSynthesizer,
+    SynthesisError,
     SynthesizedConcept,
     _strip_title_heading,
     build_agent,
@@ -279,8 +280,6 @@ def test_grounding_documents_share_one_budget():
 
 from pydantic_ai.usage import RequestUsage  # noqa: E402
 
-from kbforge.llm_synthesizer import SynthesisError  # noqa: E402
-
 _GOOD = {
     "title": "X",
     "description": "About X.",
@@ -416,3 +415,18 @@ def test_thinking_off_reaches_the_models_that_can_turn_it_off(monkeypatch, model
     agent = build_agent(LLMConfig(model=model), SynthesizedConcept, "", thinking=False)
     assert isinstance(agent.model, Model)
     assert agent.model.profile.get("supports_thinking", False) is sent
+
+
+@pytest.mark.parametrize("mode", ["tool", "prompted"])
+def test_a_rejected_answer_says_what_was_wrong_in_every_output_mode(mode):
+    """pydantic-ai records a rejection differently per mode, and per version."""
+
+    def fn(messages, info: AgentInfo):
+        if info.output_tools:
+            return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {})])
+        return ModelResponse(parts=[TextPart("{}")])
+
+    config = LLMConfig(output_mode=mode)
+    agent = LLMSynthesizer._build_agent(config, FunctionModel(fn))
+    with pytest.raises(SynthesisError, match="last problem: title: Field required"):
+        LLMSynthesizer(config, agent=agent).synthesize([_doc()], ChangeSet(added=["x"]))
