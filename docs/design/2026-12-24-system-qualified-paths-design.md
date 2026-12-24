@@ -212,8 +212,10 @@ old file. With the system in the path, every old concept would stay behind in
   same file and git reports a conflict rather than losing either (tried).
 - **Under chunked review** the removals go with the last chunk, so no concept
   disappears before its replacement has been proposed.
-- **The record is dropped after a successful publish**, and `plan` lists the
-  removals without consuming it. Retired documents count in the §5 check.
+- **After a successful publish the record is marked done, not deleted.** If that
+  request is closed unmerged, `reset` or `redo` reopens it along with everything
+  else they bring back. `plan` lists the removals and changes nothing. Retired
+  documents count in the §5 check.
 
 This does not weaken "absence never implies deletion". The list is what kbforge
 recorded as published for this source, the trigger is a person changing the
@@ -223,7 +225,10 @@ there is in the list.
 
 Still by hand: a source dropped from the project, or renamed together with its
 system, has no later run under its name to carry the removals. `reset` prints the
-folder to delete.
+folder to delete. Until now the path collision was what exposed a renamed source;
+with the system in the path nothing collides, so `run` and `plan` print a note
+naming the dropped source and its `reset` instead. Flag mode keeps no source
+record, so there a changed `system` is no longer noticed.
 
 ## 7. Left out: forwarding pages
 
