@@ -282,3 +282,12 @@ def test_plan_without_credentials_does_not_ask(tmp_path):
     )
     assert isinstance(p, Planned) and p.notes == []
     assert publisher.asked == []
+
+
+def test_another_systems_concept_at_the_old_path_is_not_a_leftover(tmp_path):
+    """Known from the mirror: this run never fetched the other system."""
+    _run(tmp_path, [_doc("a", system="notes")], _Publisher())
+    publisher = _Publisher("concepts/notes/a/overview.md")
+    result = _run(tmp_path, [_doc("notes/a.md", system="files")], publisher)
+    assert isinstance(result, Published)
+    assert publisher.changes[0].summary.grounding_notes == []

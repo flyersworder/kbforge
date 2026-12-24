@@ -51,6 +51,8 @@ def test_an_old_path_that_is_anothers_new_path_is_ignored():
 def test_paths_are_compared_as_publishers_write_them():
     assert _check("p:a//b", {"concepts/a/b/overview.md"}) == (["p:a//b"], [])
     assert _check("p:a//b", {"concepts/p/a/b/overview.md"}) == ([], [])
+    both = {"concepts/a/b/overview.md", "concepts/p/a/b/overview.md"}
+    assert _check("p:a//b", both) == ([], ["p:a//b"])
 
 
 def test_the_results_are_sorted_and_unique():
