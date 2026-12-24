@@ -128,7 +128,7 @@ def _source_tags(structured: dict) -> list[str]:
 
 
 def _generated(fm: ConceptFrontmatter) -> dict:
-    """The OKF v0.2 `generated` block (§5.2), which supersedes v0.1 `timestamp`.
+    """The OKF `generated` block (§5.2), which supersedes v0.1 `timestamp`.
 
     `at` is the anchor's `retrieved_at` — a fetch time standing in for "last
     meaningful change". The no-op rule makes that honest for the ordinary case:
@@ -150,7 +150,7 @@ def _generated(fm: ConceptFrontmatter) -> dict:
 
 
 def _source_entry(anchor: ResourceAnchor) -> dict:
-    """One OKF v0.2 `sources` entry (§5.1).
+    """One OKF `sources` entry (§5.1).
 
     `resource` is REQUIRED within an entry. §5.1 enumerates two kinds of value —
     a concrete artifact a consumer can follow, or a population/scope descriptor

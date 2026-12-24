@@ -12,8 +12,8 @@
 
 kbforge reads your systems of record (a folder of markdown, a git history, a
 database view, any MCP server) and proposes an
-[Open Knowledge Format](https://github.com/GoogleCloudPlatform/open-knowledge-format/blob/main/SPEC.md)
-(OKF) v0.2 bundle as a pull request: one markdown concept per source document,
+[Open Knowledge Format](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md)
+(OKF) v0.3 bundle as a pull request: one markdown concept per source document,
 carrying the frontmatter, links and provenance an agent needs to cite it. You
 review and merge; kbforge never does. A re-run when nothing changed costs one
 fetch: no model call, no pull request.
@@ -248,7 +248,7 @@ to `main` without a human losing an afternoon to review. kbforge is that half.
 
 | Layer | Standardized by |
 |---|---|
-| Artifact format | OKF v0.2 |
+| Artifact format | OKF v0.3 |
 | **Production protocol**: connectors, canonicalization, diff, provenance, publish | **kbforge** |
 | Serving protocol | MCP, or any context database that ingests the bundle (see [`packages/okfquery`](packages/okfquery) for a DuckDB reader) |
 
@@ -311,7 +311,7 @@ NoOp`, which is the check that it found its own cursor.
 - [`docs/context/knowledge-base-design.md`](docs/context/knowledge-base-design.md)
   — the system kbforge was extracted from, with its security model.
 - [`docs/design/`](docs/design/) — design notes: the agentic-ingest roadmap, the
-  data-contract bridge, the OKF v0.2 keys kbforge does not emit yet, and more.
+  data-contract bridge, the OKF v0.3 keys kbforge does not emit yet, and more.
 - [`CHANGELOG.md`](CHANGELOG.md) — release history.
 
 ## Related projects

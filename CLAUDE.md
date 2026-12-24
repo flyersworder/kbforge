@@ -1,7 +1,7 @@
 # kbforge — working notes for coding agents
 
-kbforge turns a system of record into a reviewed [OKF](https://github.com/GoogleCloudPlatform/open-knowledge-format/blob/main/SPEC.md)
-v0.2 bundle: fetch → normalize → mirror → diff → scope → synthesize → validate →
+kbforge turns a system of record into a reviewed [OKF](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md)
+v0.3 bundle: fetch → normalize → mirror → diff → scope → synthesize → validate →
 publish. `docs/architecture.md` is the spec; sections headed **not built** are
 specification, not shipped code.
 
@@ -75,7 +75,7 @@ writer and consumers act on the value (`validate` rejects them on the file too).
 If you touch either side, re-read `synthesize._render`, `related.render_section`
 and `validate._check_carriers_agree` together.
 
-## Emit-side vocabulary is OKF v0.2
+## Emit-side vocabulary is OKF v0.3
 
 Provenance is `sources` (§5.1), freshness is `generated: {by, at}` (§5.2). The v0.1
 keys `resource` (as a list) and `timestamp` are retired and must not come back —
@@ -83,6 +83,10 @@ keys `resource` (as a list) and `timestamp` are retired and must not come back �
 one as a facet. `generated.by` follows the §7 actor convention `<producer>/<version>`,
 which is two segments: `actor_for()` exists because model ids are often
 provider-qualified and interpolating one whole yields three.
+
+Facets and `links` keep their plain names: v0.3 §4.1's `x-<producer>-<name>` is a
+SHOULD, and renaming breaks published bundles. When a new OKF version defines a key,
+add it to `OKF_RESERVED` (rationale: `docs/design/2026-08-08-okf-02-deferred-decisions.md` §5).
 
 ## Verifying a gate
 

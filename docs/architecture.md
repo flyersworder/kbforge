@@ -16,13 +16,13 @@ okf_version: "0.2"
 
 ## 0. What we are standardizing
 
-OKF v0.2 standardizes the **artifact at rest** — files, frontmatter, `index.md`/`log.md`.
+OKF v0.3 standardizes the **artifact at rest** — files, frontmatter, `index.md`/`log.md`.
 It says nothing about how bundles are produced, grounded, kept fresh, or trusted.
 This library is the reference implementation of that missing half:
 
 | Layer | Standardized by | Status |
 |---|---|---|
-| Artifact format | OKF v0.2 (Google) | exists |
+| Artifact format | [OKF v0.3](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md) | exists |
 | Semantic vocabulary (`type` taxonomy) | us, per domain | our design doc §5.4 |
 | **Production protocol** (connectors, canonicalization, diff, provenance, publish) | **this library** | this spec |
 | Serving protocol | MCP — or a context database that ingests the bundle (§4.4) | exists |
@@ -129,7 +129,7 @@ class Cursor(BaseModel):
 
 class ResourceAnchor(BaseModel):
     """Provenance. Every document and every downstream concept claim carries one.
-    Each anchor becomes one OKF v0.2 `sources` entry at emit time (§5.1), whose
+    Each anchor becomes one OKF `sources` entry at emit time (§5.1), whose
     REQUIRED `resource` field takes this anchor's `url` — or, when there is none,
     falls back to "system:native_id" (see `synthesize._source_entry` for why
     that fallback is honest but not spec-sanctioned)."""
@@ -207,7 +207,7 @@ class ChangeSummary(BaseModel):
 
 
 class ConceptFrontmatter(BaseModel):
-    """The checkable head of an emitted OKF v0.2 concept. Serialized to YAML
+    """The checkable head of an emitted OKF concept. Serialized to YAML
     frontmatter at write time; validated against the §4.4 laws before publish.
     OKF requires only a non-empty `type` and permits arbitrary extra keys.
 

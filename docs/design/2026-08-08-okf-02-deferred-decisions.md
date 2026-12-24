@@ -1,23 +1,25 @@
 ---
 type: design-note
-title: OKF v0.2 — the families kbforge does not emit yet
-description: Why verified, status/deprecated, stale_after, and footnote attribution are decisions rather than implementations.
+title: OKF v0.3 — the families kbforge does not emit yet
+description: Why verified, status/deprecated, stale_after, and footnote attribution are decisions rather than implementations, and why kbforge's own keys keep their names.
 tags: [okf, provenance, trust, lifecycle, agent-governance]
-generated: { by: human:flyersworder, at: 2026-08-08T00:00:00Z }
+generated: { by: human:flyersworder, at: 2026-12-24T00:00:00Z }
 status: draft
-okf_version: "0.2"
+okf_version: "0.3"
 ---
 
-# OKF v0.2 — the families kbforge does not emit yet
+# OKF v0.3 — the families kbforge does not emit yet
 
-**Status:** Draft · **Amends:** [`../architecture.md`](../architecture.md) §4.4
+**Status:** Draft · **Amends:** [`../architecture.md`](../architecture.md) §4.4 ·
+**Revised:** 2026-12-24 for OKF v0.3 (written against v0.2; the filename is kept
+because the changelog links it)
 
 The 0.5.0 conformance pass moved kbforge's two existing emit-side laws onto OKF
 v0.2 field names: law 3 now writes `sources` (§5.1), law 4 writes
 `generated: {by, at}` (§5.2). That part was mechanical — the laws already meant
 what the spec now standardizes.
 
-v0.2 also adds three families kbforge has no equivalent for, plus one body
+OKF also has three families kbforge has no equivalent for, plus one body
 convention. None of them is a rename, and none is blocked on effort. Each is
 blocked on a decision that touches something kbforge deliberately does *not*
 own. This note records the decisions so they are made once, in the open, rather
@@ -55,11 +57,19 @@ bug this project can ship: a trust signal that is well-formed and false.
 The second is the current behaviour by default rather than by decision. Making
 it a decision is the point of this section.
 
+**What v0.3 changes.** A verification counts only while its `at` is no earlier
+than `generated.at` (§5.3), so a stamp expires when the content moves on. Do not
+lean on that alone: a concept re-rendered from its mirror copy (a referrer, or
+grounding drift) keeps an earlier `generated.at`, and a stamp carried forward
+would still read as current over text nobody reviewed. Today a re-render writes
+the whole file and drops the stamp. A `stamp-verified` must keep it that way:
+stamp what the merge changed, never preserve an old stamp.
+
 ## 2. `status: deprecated` versus hard delete (§5.4)
 
 kbforge deletes on tombstone: `ProposedChange.files_removed`, assigned by the
-pipeline. OKF v0.2 offers `deprecated` — "kept for links and history; no longer
-current".
+pipeline. OKF offers `deprecated` — "Kept for links and history. Not current" —
+and v0.3 adds `superseded_by`, a path to the replacement.
 
 **The dangling-link argument does not apply here** — `pipeline.run` already
 loads the whole mirror and pulls in every document whose `relations` intersect
@@ -82,17 +92,24 @@ producer cannot tell those apart from a tombstone alone.
 This changes deletion semantics, which are load-bearing (architecture §4.2), so
 it needs its own decision rather than riding along with a conformance pass.
 
+**Moves are the clearer case.** For a renamed concept, v0.3 §5.4 suggests a short
+deprecated concept at the old path with `superseded_by` set to the new one. There
+kbforge would know the replacement, which a tombstone never says. System-qualified
+paths (#42) rewrite every published path, so take this up with that release.
+
 ## 3. `stale_after` (§5.5)
 
-An absolute instant with an explicit UTC offset (v0.2 §5 rules out a date-only
-value); a concept is stale when `now >= stale_after`. This would
-promote law 4 from "here is when we synced, you decide" to an actual freshness
-policy, and give `whats_stale` a direct answer instead of an inference.
+An absolute instant: a date-time with a UTC offset, or a date alone, which v0.3 §5
+reads as the start of that day in UTC. A concept is stale when
+`now >= stale_after`. This would promote law 4 from "here is when we synced, you
+decide" to an actual freshness policy, and give `whats_stale` a direct answer
+instead of an inference.
 
 **What is missing is a config surface, not code.** The date has to come from
 somewhere, and the only honest source is per-connector policy — "runbooks go
 stale after 90 days", "CMDB ownership after 30" — which is deployment knowledge,
-not connector knowledge and not core knowledge. Introducing it means deciding
+not connector knowledge and not core knowledge. v0.3 §5.5 agrees: omit the key
+when no review date is known, "Do not invent one." Introducing it means deciding
 where that policy lives without letting it become a way to weaken law 4.
 
 Note the ordering constraint: an absolute date computed at synthesis time from a
@@ -108,7 +125,7 @@ the right shape.
 
 ## 4. Footnote attribution (§5.1)
 
-v0.2 standardizes per-claim attribution as a markdown footnote whose label is a
+OKF standardizes per-claim attribution as a markdown footnote whose label is a
 `sources[].id`:
 
 ```markdown
@@ -123,12 +140,37 @@ named paths to full strength in architecture.md §4.4. It is the most valuable o
 kbforge's grounding contract, because it is the first mechanism that ties an
 individual claim, rather than a whole concept, back to a source.
 
-**One thing to check before committing to it.** kbforge's `sources[].id` is
-`system:native_id` — `local_files:apps/orders.md`. Whether `:` and `/` make
-well-behaved markdown footnote labels across the parsers a consumer might use is
-unverified. If they do not, the choice is between a sanitized label (and a join
+**One thing to settle before committing to it.** kbforge's `sources[].id` is
+`system:native_id` — `local_files:apps/orders.md`. An id containing a space
+(`local_files:runbooks/c# tips.md`) is not a footnote label to OKF's own
+`validate.py`, and whether `:` and `/` behave across the parsers a consumer might
+use is unverified. So the choice is between a sanitized label (and a join
 key that no longer equals the doc_id) or a different `id` scheme (and a
 migration). Settle that before emitting footnotes, not after.
+
+## 5. Key names: facets and `links` stay unprefixed
+
+**Decided 2026-12-24.** v0.3 §4.1 says producers SHOULD name their own keys
+`x-<producer>-<name>`, and promises that no future version will define an `x-` key.
+kbforge keeps the plain names. A bundle without the prefix is still conformant, a
+facet is there to be filtered on as `owner` or `env`, and renaming would rewrite
+every published concept and break readers of `links`, okfquery included.
+
+The cost is that a later OKF version can claim a name a source already uses, as
+`superseded_by` just was. The answer is `OKF_RESERVED`: each new OKF key joins it,
+in the same change that adopts the version.
+
+Revisit `links` when OKF standardizes typed relationships, which v0.3 §12.2 defers.
+Move to that key once, rather than to an `x-` name first.
+
+## 6. A source with no URL
+
+Without a URL, `sources[].resource` falls back to `system:native_id`, which §5.1
+does not provide for (see `synthesize._source_entry`). v0.3's resolution rule (§6)
+makes that visible: `local_files` is not a legal URI scheme, because of the
+underscore, so the value reads as a relative path that resolves to nothing. The
+bundle stays conformant and `validate.py` warns (W116). Changing the value changes
+the key that binds a file to its projection, so it needs its own decision.
 
 ## Not applicable
 
@@ -137,8 +179,9 @@ produces knowledge, not sanctioned computations. A deployment whose SoR contains
 runnable definitions could emit them from a connector, but nothing in core
 should know about `runtime`, `parameters`, `executor`, or `attester`.
 
-**`okf_version` in a bundle-root `index.md` (§12).** kbforge emits no `index.md`
-at all. That is a real gap — progressive disclosure is an OKF affordance kbforge
-currently leaves to the consumer to synthesize — but it is a missing feature,
-not a conformance defect, and it belongs with whatever increment adds index
-generation.
+**`okf_version` in a bundle-root `index.md` (§8.1, a SHOULD).** kbforge emits no
+`index.md` at all; `okfquery index` generates one and keeps any metadata it
+already carries. That is a real gap — progressive disclosure is an OKF affordance
+kbforge currently leaves to the consumer to synthesize — but it is a missing
+feature, not a conformance defect, and it belongs with whatever increment adds
+index generation.

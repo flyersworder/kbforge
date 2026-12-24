@@ -1,5 +1,5 @@
 """The `## Related` body section: every link a concept carries, rendered where
-OKF v0.2 puts links (§6.1), with the reason as prose after the link.
+OKF puts links (§6.1), with the reason as prose after the link.
 
 A second carrier of `links`, so `validate._check_related_section` binds it to
 the projection. The pipeline renders it after synthesis, never a synthesizer:

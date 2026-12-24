@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 class ResourceAnchor(BaseModel):
     """Provenance. Every document and every downstream concept claim carries one.
-    Each anchor becomes one OKF v0.2 `sources` entry at emit time (§5.1), whose
+    Each anchor becomes one OKF `sources` entry at emit time (§5.1), whose
     REQUIRED `resource` field takes this anchor's `url` — or, when there is none,
     falls back to "system:native_id" (see `synthesize._source_entry` for why that
     fallback is honest but not spec-sanctioned)."""
@@ -37,7 +37,7 @@ def resource_key(anchor: ResourceAnchor) -> str:
 
 
 class ConceptFrontmatter(BaseModel):
-    """The checkable head of an emitted OKF v0.2 concept (§4.4).
+    """The checkable head of an emitted OKF concept (§4.4).
 
     Fields are permissive so a law-violating concept can be represented and then
     reported by the validators — kbforge checks synthesis output, it does not
