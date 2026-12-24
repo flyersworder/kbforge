@@ -270,7 +270,7 @@ def test_reset_with_unknown_systems_removes_state_and_leaves_the_mirror(at, caps
     assert _mirror_ids(at) == ["local_files:x.md"]
 
 
-def test_reset_never_touches_the_legacy_shared_cursor(at, capsys):
+def test_reset_leaves_the_unkeyed_cursor_nothing_reads(at, capsys):
     _docs(at, "x")
     yml = _project(at, {"a": A})
     assert main(["run", "--project", str(yml)]) == 0
@@ -556,3 +556,45 @@ def test_a_slot_with_unstamped_systems_is_still_its_takers(at, capsys):
         "old: removed 0 mirror document(s) and 0 state file(s)",
     ]
     assert _without(_snapshot(root), "sources.json") == _without(before, "sources.json")
+
+
+def _commits(at: Path, n: int) -> Path:
+    repo = _repo(at)
+    for i in range(1, n):
+        (repo / "file.txt").write_text(f"{i}\n", "utf-8")
+        _git(repo, "commit", "-q", "-am", f"Change {i}")
+    return repo
+
+
+def test_a_reset_source_ignores_a_pre_instance_keying_cursor(at, capsys):
+    """`cursor-<connector>.json`, from before 0.8.0, holds a watermark into a
+    mirror the reset just emptied: read through, it would skip every commit
+    before it, silently."""
+    _commits(at, 3)
+    _project(at, {"c": C})
+    assert main(["run"]) == 0
+    state = at / ".kbforge" / "state"
+    [keyed] = state.glob("cursor-git_commits-*.json")
+    (state / "cursor-git_commits.json").write_bytes(keyed.read_bytes())
+
+    assert main(["reset", "c", "--yes"]) == 0
+    assert main(["run"]) == 0
+    assert len(_mirror_ids(at)) == 3
+
+
+def test_reset_removes_every_cursor_into_the_documents_it_removes(at, capsys):
+    """Editing the config leaves the old slot behind. Going back to that config
+    after a reset must not resume a watermark whose documents are gone."""
+    _commits(at, 3)
+    _project(at, {"c": C})
+    assert main(["run"]) == 0
+    edited = {"connector": "git_commits", "config": {"repo": "./repo", "ref": "HEAD"}}
+    for config in (edited, {**edited, "config": {**edited["config"], "x": 1}}):
+        _project(at, {"c": config})
+        assert main(["run"]) == 0
+    assert main(["reset", "c", "--yes"]) == 0
+    assert not list((at / ".kbforge" / "state").glob("cursor-*"))
+
+    _project(at, {"c": C})
+    assert main(["run"]) == 0
+    assert len(_mirror_ids(at)) == 3

@@ -254,3 +254,15 @@ def test_a_system_unfit_for_a_doc_id_or_a_branch_is_rejected(tmp_path: Path, sys
     )
     assert problem.startswith("config 'system' must be a short identifier")
     assert repr(system) in problem
+
+
+def test_a_record_naming_no_system_gets_the_default(tmp_path: Path):
+    """Records are a public shape: one built before `system` existed, or by
+    hand in a test, still normalizes."""
+    _write(tmp_path, "x.md", DOC)
+    conn = LocalFilesConnector()
+    result = conn.kbforge_fetch({"path": str(tmp_path)}, None)
+    for rec in result.records:
+        del rec.anchor_hint["system"]
+    [doc] = conn.kbforge_normalize(result.records)
+    assert doc.doc_id == "local_files:x.md"

@@ -21,12 +21,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   recorded under the old system, or abort with a `bundle-path-collision` that did
   not say why. Run `kbforge reset SOURCE`, then `kbforge run`. This includes
   handing a system from one source to another: reset the old owner first.
-- The `[source-ownership]` hint points at `system`.
+- The `[source-ownership]` hint points at `system`, and names the owner to reset
+  when its config changed since it recorded the system. A `bundle-path-collision`
+  with a source no longer in the project file names that source to reset.
+- The unkeyed `cursor-<connector>.json` from before 0.8.0 is no longer read. An
+  upgrade from that far back does one full fetch.
 
 ### Fixed
 
-- `mirror.commit` replaces each slot whole, so a crash can no longer leave a torn
-  one that every later run fails to parse (#29).
+- Mirror slots, cursors and chunk records are replaced whole, so a crash can no
+  longer leave a torn one that every later run fails to parse (#29).
+- `kbforge reset` could leave a cursor that made the next run skip the documents
+  it had just forgotten: a pre-0.8.0 one, or one from an earlier config the
+  source later returned to.
 
 ## [0.16.0] - 2026-12-05
 

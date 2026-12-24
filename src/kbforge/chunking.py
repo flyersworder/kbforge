@@ -11,6 +11,7 @@ from pathlib import Path
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
+from kbforge.atomic import write_text_atomic
 from kbforge.described import DESCRIBED_DIR
 from kbforge.grounding import FIRST_SEEN_DIR, SIDECAR_DIR
 from kbforge.links import LINKS_DIR
@@ -123,8 +124,7 @@ def _put(path: Path, content: str | None) -> None:
     if content is None:
         path.unlink(missing_ok=True)
         return
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content, "utf-8")
+    write_text_atomic(path, content)
 
 
 def snapshot(mirror: Path, doc_ids: set[str]) -> dict[str, str | None]:
@@ -164,5 +164,4 @@ def read_record(path: Path) -> ChunkRecord | None:
 
 
 def write_record(path: Path, record: ChunkRecord) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(record.model_dump_json(), "utf-8")
+    write_text_atomic(path, record.model_dump_json())

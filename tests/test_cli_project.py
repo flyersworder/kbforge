@@ -1390,3 +1390,75 @@ def test_an_unchanged_source_may_report_another_of_its_systems(at, monkeypatch, 
         )
         assert main(["run"]) == 0
         assert _lines(capsys)[-1].startswith("a  Published:")
+
+
+def _sys(name: str, *systems: str) -> dict:
+    return {"connector": "sys", "config": {"systems": list(systems), "name": name}}
+
+
+def _owner_hint(name: str, owner: str) -> str:
+    return (
+        f"{name}  hint: source '{owner}' recorded that system before its config "
+        f"changed. If it has given the system up, run `kbforge reset {owner}`; "
+        "that frees it."
+    )
+
+
+def test_two_sources_swapping_systems_are_told_to_reset(at, monkeypatch, capsys):
+    """Each is blocked by the other's old record, which neither can rewrite, so
+    the usual advice (give this one its own system) leads nowhere."""
+    _registry_with(monkeypatch, _SystemConnector())
+    _project(at, {"a": _sys("a", "x"), "b": _sys("b", "y")})
+    assert main(["run"]) == 0
+    _project(at, {"a": _sys("a", "y"), "b": _sys("b", "x")})
+    for verb in ("plan", "run"):
+        capsys.readouterr()
+        assert main([verb]) == 1
+        out = _lines(capsys)
+        assert _owner_hint("a", "b") in out
+        assert _owner_hint("b", "a") in out
+
+    assert main(["reset", "a", "--yes"]) == 0
+    assert main(["reset", "b", "--yes"]) == 0
+    assert main(["run"]) == 0
+    assert {n: e["systems"] for n, e in _entries(at).items()} == {
+        "a": ["y"],
+        "b": ["x"],
+    }
+
+
+def test_an_unchanged_owner_is_not_offered_for_reset(at, capsys):
+    _docs(at, "one", "a")
+    _docs(at, "two", "b")
+    _project(at, {"a": _local("./one"), "b": _local("./two")})
+    assert main(["run"]) == 1
+    assert _lines(capsys)[-1] == f"b  {HINT}"
+
+
+def test_renaming_a_source_and_its_system_together_names_the_way_out(at, capsys):
+    _docs(at, "docs", "a")
+    _project(at, {"docs": _local("./docs")})
+    assert main(["run"]) == 0
+    _project(at, {"handbook": _local("./docs", system="handbook")})
+    for verb in ("plan", "run"):
+        capsys.readouterr()
+        assert main([verb]) == 1
+        assert _lines(capsys)[-1] == (
+            "handbook  hint: source 'docs', no longer in the project file, recorded "
+            "system 'local_files'. Run `kbforge reset docs` to forget its documents."
+        )
+    assert main(["reset", "docs", "--yes"]) == 0
+    assert main(["run"]) == 0
+
+
+def test_moving_to_another_connector_and_system_is_refused(at, monkeypatch, capsys):
+    """Same config, so same digest: only the connector's name says it changed."""
+    config = {"path": "./docs", "systems": ["x"], "name": "a"}
+    _registry_with(monkeypatch, _SystemConnector())
+    _docs(at, "docs", "a")
+    _project(at, {"h": {"connector": "local_files", "config": config}})
+    assert main(["run"]) == 0
+    capsys.readouterr()
+    _project(at, {"h": {"connector": "sys", "config": config}})
+    assert main(["run"]) == 1
+    assert any("[source-system-changed] x:" in line for line in _lines(capsys))

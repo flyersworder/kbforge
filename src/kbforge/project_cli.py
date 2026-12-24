@@ -8,6 +8,7 @@ runs, the lock held across every source, and `sources.json`."""
 from __future__ import annotations
 
 import os
+import re
 import sys
 import traceback
 from collections.abc import Callable
@@ -388,24 +389,56 @@ OWNERSHIP_HINT = (
 )
 
 
-def _hint(result: object, name: str) -> list[str]:
+def _hint(
+    result: object, name: str, project: Project, entries: dict[str, SourceEntry]
+) -> list[str]:
     """The way out of an abort `run()` alone cannot phrase, since it does not
-    know source names. `reset` is not the way out of `[source-ownership]`:
-    resetting the owner only lets it claim the system again."""
-    laws = {f.law for f in result.failures} if isinstance(result, Aborted) else set()
-    if "source-ownership" in laws:
-        return [OWNERSHIP_HINT]
-    if "source-system-changed" in laws:
-        return [
-            f"hint: put the old system back, or run `kbforge reset {name}` and "
-            "then run again to propose its documents under the new one."
-        ]
-    return []
+    know source names."""
+    if not isinstance(result, Aborted):
+        return []
+    hints: list[str] = []
+    for f in result.failures:
+        if f.law == "source-system-changed":
+            hints.append(
+                f"hint: put the old system back, or run `kbforge reset {name}` and "
+                "then run again to propose its documents under the new one."
+            )
+        elif f.law == "source-ownership":
+            hints.append(OWNERSHIP_HINT)
+            # Resetting an owner that still fetches the system only lets it
+            # claim it again. One whose config changed may have given it up
+            # without a run to say so: it is refused itself, or fetched nothing.
+            hints += [
+                f"hint: source '{owner}' recorded that system before its config "
+                "changed. If it has given the system up, run "
+                f"`kbforge reset {owner}`; that frees it."
+                for system, owner in _owners(project, entries, name).items()
+                if f.message.startswith(f"system '{system}' ")
+                and _config_changed(
+                    project.sources[owner].connector,
+                    project.sources[owner].config,
+                    entries[owner],
+                )
+            ]
+        elif f.law == "bundle-path-collision":
+            # A source renamed together with its system: the old name's
+            # documents are still in the mirror and no source here owns them.
+            hints += [
+                f"hint: source '{stale}', no longer in the project file, recorded "
+                f"system '{system}'. Run `kbforge reset {stale}` to forget its "
+                "documents."
+                for stale, entry in entries.items()
+                if stale not in project.sources
+                for system in entry.systems
+                if system not in _owners(project, entries, "")
+                and re.search(rf"(^| and ){re.escape(system)}:", f.message)
+            ]
+    return list(dict.fromkeys(hints))
 
 
-def _config_changed(rs: ResolvedSource, old: SourceEntry | None) -> bool:
+def _config_changed(connector: str, config: dict, old: SourceEntry | None) -> bool:
     return old is not None and (
-        old.digest != instance_key(rs.config) or old.connector != rs.connector_name
+        old.digest != instance_key(config) or old.connector != connector
     )
 
 
@@ -413,7 +446,7 @@ def _previous_systems(rs: ResolvedSource, old: SourceEntry | None) -> frozenset[
     """What `rs` fetched before its config changed; empty if it did not. An
     unchanged source may report a different system from run to run: a connector
     spanning several fetches only the ones with news."""
-    if old is None or not _config_changed(rs, old):
+    if old is None or not _config_changed(rs.connector_name, rs.config, old):
         return frozenset()
     return frozenset(old.systems)
 
@@ -501,7 +534,7 @@ def _plan_sources(project: Project, names: list[str]) -> int:
         elif isinstance(result, Planned):
             lines = _planned_lines(result)
         else:
-            lines = outcome.lines + _hint(result, rs.name)
+            lines = outcome.lines + _hint(result, rs.name, project, planned)
             if outcome.code != 0:
                 code = 1
         for line in lines:
@@ -576,7 +609,7 @@ def _run_sources(project: Project, names: list[str]) -> int:
     for rs in sources:
         prefix = f"{rs.name:<{width}}  "
         old = entries.get(rs.name)
-        if _config_changed(rs, old):
+        if _config_changed(rs.connector_name, rs.config, old):
             # Not a pointer to `reset`: by the time a reader acts on this,
             # the run has recorded the new digest, so `reset` would find the
             # new slots and wipe this source's mirror documents.
@@ -609,7 +642,7 @@ def _run_sources(project: Project, names: list[str]) -> int:
             rs.connector_name,
         )
         result = outcome.result
-        for line in outcome.lines + _hint(result, rs.name):
+        for line in outcome.lines + _hint(result, rs.name, project, entries):
             print(f"{prefix}{line}")
         if outcome.code != 0:
             code = 1
@@ -851,7 +884,7 @@ def _reset(project: Project, name: str, *, yes: bool) -> int:
         for c, ds in by_connector.items()
     ] or [plan_reset(mirror, state, connector="", digests=set(), systems=systems)]
     rp = ResetPlan(
-        state_files=[f for plan_ in plans for f in plan_.state_files],
+        state_files=list(dict.fromkeys(f for p in plans for f in p.state_files)),
         doc_ids=plans[0].doc_ids,
         systems=systems,
     )
@@ -921,7 +954,7 @@ publisher: {{ name: dry-run }}
 #   token_env: GITHUB_TOKEN
 
 # Sources run in this order, so list a source others ground on first.
-# Only one local_files source works per project: point it at a common parent.
+# A second local_files source needs its own `system:` in its config.
 sources:
   docs:
     connector: local_files

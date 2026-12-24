@@ -173,3 +173,39 @@ def test_ownership_is_reported_before_a_moved_system(tmp_path):
     )
     assert isinstance(r, Aborted)
     assert [f.law for f in r.failures] == ["source-ownership"]
+
+
+def test_adding_a_system_beside_a_kept_one_does_not_abort(tmp_path):
+    """Overlap is what counts: neither set need contain the other."""
+    connector = _Quiet([_quiet_doc()])
+    other = _quiet_doc()
+    other.anchor.system, other.doc_id = "wiki", "wiki:other"
+    other.anchor.native_id = "other"
+    connector.docs.append(other)
+    r = run(
+        connector,
+        DryRunPublisher(),
+        config={},
+        mirror=str(tmp_path / "mirror"),
+        state_dir=str(tmp_path / "state"),
+        publish_config={"out_dir": str(tmp_path / "out")},
+        previous_systems=frozenset({"git_commits", "notion"}),
+    )
+    assert isinstance(r, Published)
+
+
+def test_the_cursor_is_replaced_whole(tmp_path):
+    connector = _Quiet([_quiet_doc()])
+    kw: dict[str, Any] = dict(
+        config={},
+        mirror=str(tmp_path / "mirror"),
+        state_dir=str(tmp_path / "state"),
+        publish_config={"out_dir": str(tmp_path / "out")},
+    )
+    run(connector, DryRunPublisher(), **kw)
+    [slot] = (tmp_path / "state").glob("cursor-*.json")
+    inode = slot.stat().st_ino
+    connector.docs[0].text = "edited"  # a NoOp would not save the cursor
+    connector.docs[0].anchor.content_hash = content_hash(connector.docs[0])
+    assert isinstance(run(connector, DryRunPublisher(), **kw), Published)
+    assert slot.stat().st_ino != inode

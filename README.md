@@ -105,7 +105,7 @@ sources:                            # run in this order
       text: description
   handbook:
     connector: local_files
-    config: { path: ./handbook }
+    config: { path: ./handbook, system: handbook }
     chunking: { max_concepts: 40 }
     synthesizer: { name: describe, model: deepseek/deepseek-v4-flash }
 ```
@@ -129,9 +129,14 @@ sources:                            # run in this order
   (`readme.md` in both) still collide, because bundle paths leave the system out.
 - **Changing a source's `system` needs a reset.** `run` refuses the change with
   `[source-system-changed]`, since the documents recorded under the old system
-  would never be updated again. Merge or close its open request, run `kbforge
-  reset SOURCE`, then `run`, and rename the system in `links.yaml` and
-  `grounding.yaml`.
+  would never be updated again. Run once more under the old system, so pending
+  deletions are proposed, and merge that request. Then run `kbforge reset
+  SOURCE` and `kbforge run`, and rename the system wherever a `doc_id` is
+  written: `links.yaml`, `grounding.yaml`, and `grounded_by` in frontmatter.
+- **Moving documents to another path leaves the old concept behind.** Splitting
+  one folder into two sources changes the paths under each, and kbforge never
+  reads a missing file as a deletion: remove the old concepts from the bundle
+  by hand, and run `kbforge reset` on a source name you dropped.
 - **One run at a time per mirror.** `run`, `plan`, `redo` and `reset` hold
   `run.lock`; a second exits 3: `Locked: another kbforge run holds
   …/.kbforge/run.lock; nothing was read or written.`

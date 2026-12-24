@@ -1611,8 +1611,9 @@ not in it, because the mirror code owns that directory. The OS releases it
 when the process dies, so there is no stale file to clean up, and the file is
 never deleted, since unlinking races a waiter that already opened it. `status`
 only reads and takes no lock. The lock removes overlap between kbforge runs; a
-crash mid-`commit` is covered separately, by replacing each mirror slot whole
-(`atomic.py`), so it leaves some slots old and some new but never a torn one.
+crash mid-`commit` is covered separately, by replacing each file whole
+(`atomic.py`; `redo`, cursors and chunk records too), so it leaves some old and
+some new but never a torn one.
 
 kbforge owns no scheduler, so a webhook may trigger a run, and the lock is what
 makes that safe. A change notification is a hint that a run may be worthwhile,
@@ -1642,8 +1643,11 @@ source.
 longer in the file owns nothing, because a renamed source keeps its config,
 and so its cursor, and must not be blocked by its old name. Flag mode passes
 nothing and is unchanged. The abort is followed by a `hint:` line: give the
-source its own `system`, or move it to a project of its own. `reset` is not the
-way out; resetting the owner only lets it claim the system again.
+source its own `system`, or move it to a project of its own. Resetting an owner
+that still fetches the system only lets it claim it again. An owner whose config
+changed since its record may have given the system up without a run to say so
+(two sources swapping systems block each other this way), so a second hint then
+names `kbforge reset OWNER`.
 
 **Changing a system.** A config edit that moves a source to another system
 changes every doc_id, and the documents recorded under the old one would stay in
@@ -1653,10 +1657,12 @@ reports none of them. Project mode passes the systems `sources.json` records,
 and only when the config changed since: an unchanged connector spanning several
 systems may report a different one each run. Here `reset` *is* the way out, and
 the `hint:` says so: it forgets the old system's documents, and because bundle
-paths leave the system out, the next run proposes the same paths under the new
-one. A source renamed in the same edit has no record to compare, and flag mode
-keeps none; there the bundle-path collision check stops the run whenever a path
-is unchanged.
+paths leave the system out, a document whose native id is unchanged is proposed
+at the same path under the new one. One whose path changed, or that was deleted
+at the source before the reset, stays in the bundle until removed by hand. A
+source renamed in the same edit has no record to compare, and flag mode keeps
+none. There the bundle-path collision check stops the run whenever a path is
+unchanged, and in project mode a hint names the old source to reset.
 
 **`sources.json`.** `<state_dir>/state/sources.json`, written atomically and
 only by project mode, after a source's `NoOp` or `Published`, records per
@@ -1694,8 +1700,9 @@ no connector config check and loads no connector plugin, synthesizer, links or
 grounding, so it answers where a run could not, say with a source's directory
 gone or its credentials unset.
 
-**`reset NAME`** forgets one source: its cursor and chunk slots, the mirror
-documents of its systems with their `_grounding/`, `_links/`, `_described/` and
+**`reset NAME`** forgets one source: its cursor and chunk slots, any slot an
+earlier config left behind for the same systems (a watermark that outlived its
+documents would skip them for good), the mirror documents of its systems with their `_grounding/`, `_links/`, `_described/` and
 `_first_seen/` entries, and its `sources.json` entry. It never contacts the
 forge. Its systems come from `sources.json`, else from the cursor's stamped
 `systems` and the chunk record's admitted ids; if neither knows, the slots go

@@ -2,10 +2,10 @@
 §7.5), so the next run proposes everything for it as a first run would.
 
 Destructive, so exact: the source's own cursor and chunk slots (by connector
-and digest, never the legacy shared `cursor-<connector>.json` another instance
-may still read through), and the mirror documents whose `anchor.system` is one
-of its systems. A system has one owner (§7.5), so that never reaches
-another source's documents; with no known systems the mirror is not touched."""
+and digest), any other slot fetched from one of its systems, and the mirror
+documents whose `anchor.system` is one of them. A system has one owner (§7.5),
+so that never reaches another source's documents; with no known systems the
+mirror is not touched."""
 
 from __future__ import annotations
 
@@ -24,7 +24,8 @@ from kbforge.sources_record import SourceEntry
 @dataclass(frozen=True)
 class ResetPlan:
     state_files: list[Path]
-    """Existing cursor/chunk slots for every known digest."""
+    """Existing cursor/chunk slots for every known digest, and any other that
+    counts documents this reset removes."""
     doc_ids: list[str]
     """Mirror documents whose `anchor.system` is in `systems`, sorted."""
     systems: frozenset[str]
@@ -53,6 +54,25 @@ def state_slots(state: Path, connector: str, digests: set[str]) -> list[Path]:
     ]
 
 
+def slots_into(state: Path, systems: frozenset[str]) -> list[Path]:
+    """Every cursor and chunk slot, whatever its config, that recorded one of
+    `systems`. A config edit leaves the old slot behind, and one that outlives
+    the mirror documents it counted would skip them for good if the source ever
+    went back to that config."""
+    nothing = Path(state) / "absent"
+    return [
+        slot
+        for pattern in ("cursor-*.json", "chunk-*.json")
+        for slot in sorted(Path(state).glob(pattern))
+        if systems
+        & (
+            systems_for(None, slot, nothing)
+            if pattern.startswith("cursor")
+            else systems_for(None, nothing, slot)
+        )
+    ]
+
+
 def plan_reset(
     mirror: Path,
     state: Path,
@@ -67,7 +87,11 @@ def plan_reset(
         else []
     )
     return ResetPlan(
-        state_files=state_slots(state, connector, digests),
+        state_files=list(
+            dict.fromkeys(
+                [*state_slots(state, connector, digests), *slots_into(state, systems)]
+            )
+        ),
         doc_ids=doc_ids,
         systems=systems,
     )

@@ -11,6 +11,7 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Protocol, cast
 
+from kbforge.atomic import write_text_atomic
 from kbforge.canonical import assert_fetch_contract, assert_stability
 from kbforge.chunking import (
     ChunkingConfig,
@@ -177,21 +178,14 @@ def _chunk_slot(state_dir: Path, connector: str, config: dict) -> Path:
 
 
 def _load_cursor(state_dir: Path, connector: str, config: dict) -> Cursor | None:
+    # Never the unkeyed `cursor-<connector>.json` kbforge wrote before 0.8.0:
+    # nothing says which source it was for, and a watermark outliving its mirror
+    # documents (after `reset`) skips them for good. Without it an upgrade from
+    # that far back costs one full fetch, which the diff turns into a no-op.
     slot = _cursor_slot(state_dir, connector, config)
-    if slot.exists():
-        return Cursor.model_validate_json(slot.read_text("utf-8"))
-    # One-time read-through for a slot written before instance keying, so an
-    # upgrade does not force a full re-fetch. Its `systems` is dropped: that is
-    # the field siblings could have clobbered, and an empty one only costs the
-    # first run's drift scan, whereas a wrong one publishes on another system's
-    # branch. The payload is kept as-is — sharing it is exactly what this run
-    # would have done before the upgrade, and it stops after this run.
-    legacy = state_dir / f"cursor-{connector}.json"
-    if not legacy.exists():
+    if not slot.exists():
         return None
-    return Cursor.model_validate_json(legacy.read_text("utf-8")).model_copy(
-        update={"systems": []}
-    )
+    return Cursor.model_validate_json(slot.read_text("utf-8"))
 
 
 def _save_cursor(
@@ -199,10 +193,9 @@ def _save_cursor(
 ) -> None:
     """`systems` is stamped here rather than trusted from the connector: every
     connector builds a fresh Cursor in fetch, so whatever it set would be lost."""
-    state_dir.mkdir(parents=True, exist_ok=True)
     slot = _cursor_slot(state_dir, cursor.connector, config)
     stamped = cursor.model_copy(update={"systems": sorted(systems)})
-    slot.write_text(stamped.model_dump_json(), "utf-8")
+    write_text_atomic(slot, stamped.model_dump_json())
 
 
 def _drift_candidates(
