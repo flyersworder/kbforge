@@ -9,6 +9,7 @@ not fit is read in full first, by a model that can only point at passages."""
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import dataclass
 from itertools import chain, zip_longest
 from pathlib import Path
@@ -68,6 +69,8 @@ _WRITE = (
 )
 
 _DESCRIPTION_MAX = 240
+_GAP_MAX = 200
+_TAG = re.compile(r"<(?=\s*/?\s*document)", re.IGNORECASE)
 _NO_MATCH = "No document in this knowledge base matches this topic yet."
 _NOTHING_SAID = "No matching document says anything on this topic yet."
 
@@ -102,6 +105,17 @@ def _listed(ids: list[str]) -> str:
     """At most five, so a page grounded widely cannot flood the review body."""
     shown = ", ".join(ids[:5])
     return f"{shown} and {len(ids) - 5} more" if len(ids) > 5 else shown
+
+
+def _untagged(text: str) -> str:
+    """`text` with nothing left that could open or close a `<document>`."""
+    return _TAG.sub("&lt;", text)
+
+
+def _quoted(gap: str) -> str:
+    """A model's words for the review request, as code: a forge acts on a bare
+    `@name` or `Closes #12` there, and the model has read other people's text."""
+    return f"`{gap.replace('`', chr(39))}`"
 
 
 class TopicSynthesizer:
@@ -170,7 +184,8 @@ class TopicSynthesizer:
             )
             prompt = (
                 f"Topic: {brief.title}\n{brief.text[:budget]}\n\n"
-                f"Document: {doc.title}\n\n{numbered}"
+                f"<document>\nTitle: {_untagged(doc.title)}\n\n"
+                f"{_untagged(numbered)}\n</document>"
             )
             window = _Window(spans, numbers, max(1, budget // 4))
             per_window.append(
@@ -274,7 +289,7 @@ class TopicSynthesizer:
         problem = problem or check_markers(body, ctx.deps)
         if problem:
             raise ModelRetry(problem)
-        gaps = [g for gap in out.gaps if (g := " ".join(gap.split()))]
+        gaps = [g for gap in out.gaps if (g := " ".join(gap.split())[:_GAP_MAX])]
         return TopicPage(description=description, body=body, gaps=gaps)
 
     def _prompt(
@@ -292,8 +307,7 @@ class TopicSynthesizer:
         for n, (doc, text) in enumerate(material, 1):
             facets = "".join(f"{k}: {v}\n" for k, v in _facets(doc.structured).items())
             inside = f"Title: {doc.title}\n{facets[:1000]}\n{text}"
-            inside = inside.replace("</document", "<\\/document")
-            parts.append(f'<document n="{n}">\n{inside}\n</document>')
+            parts.append(f'<document n="{n}">\n{_untagged(inside)}\n</document>')
         return "\n\n".join(parts)
 
     def _page(
@@ -361,7 +375,7 @@ class TopicSynthesizer:
             used[brief.doc_id] = [by_id[i] for i in ids]
             cited[brief.doc_id] = ids
             actors[brief.doc_id] = actor_for(self.config.model)
-            gaps += [f"{path}: {gap}" for gap in page.gaps]
+            gaps += [f"{path}: {_quoted(gap)}" for gap in page.gaps]
         # `sources` names what the page cites, not everything that matched: the
         # grounding sidecar tracks the rest (§7.1), and an entry here is a claim
         # that the page rests on it.

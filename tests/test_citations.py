@@ -7,6 +7,7 @@ import pytest
 
 from kbforge.citations import (
     check_markers,
+    footnotes,
     label,
     resolve_markers,
     strip_definitions,
@@ -173,3 +174,26 @@ def test_footnotes_of_a_verbatim_source_are_left_alone():
     )
     with_citations(p, {})
     assert run_validators(p) == []
+
+
+@pytest.mark.parametrize(
+    "hidden",
+    [
+        "> [^1]: [Elsewhere](https://example.invalid)",
+        "- [^1]: [Elsewhere](https://example.invalid)",
+        "- Claim.[^1]\n\n      [^1]: [Elsewhere](https://example.invalid)",
+        "> 1. [^1]: [Elsewhere](https://example.invalid)",
+    ],
+)
+def test_a_definition_inside_a_quote_or_list_is_refused(hidden):
+    """It renders as a definition, and the first one wins over kbforge's."""
+    body = strip_definitions(f"Claim.[^1]\n\n{hidden}")
+    assert "definition" in (check_markers(body, 1) or "")
+    _, lines = footnotes(f"{hidden}\n\n[^a]: [A](/a.md)")
+    assert len(lines) == 2
+
+
+def test_a_line_with_backticks_later_on_opens_no_code_block():
+    """CommonMark: a backtick fence's info string holds no backtick."""
+    body = "Claim.[^1]\n\n```a `b\n\nUncited claim."
+    assert "Uncited claim" in (check_markers(body, 1) or "")

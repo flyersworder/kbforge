@@ -16,7 +16,12 @@ from kbforge.synthesize import concept_path, label
 
 _REF = re.compile(r"\[\^([^\]\n]*)\]")
 _DEFINITION = re.compile(r"^ {0,3}\[\^([^\]\n]*)\]:.*$", re.MULTILINE)
-_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+_NESTED_DEFINITION = re.compile(
+    r"^[ \t]*(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]*)*\[\^[^\]\n]*\]:.*$", re.MULTILINE
+)
+"""Any line that renders as a definition, inside a quote or list item too. The
+first definition of a label wins, so one kbforge did not write replaces its link."""
+_FENCE = re.compile(r"^ {0,3}(`{3,}(?!.*`)|~{3,})")
 _CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)", re.DOTALL)
 _ITEM = re.compile(r"^\s*(?:[-*+]|\d{1,9}[.)])\s+")
 _NOT_A_CLAIM = re.compile(r"^ {0,3}(?:#{1,6}(?:\s|$)|<!--|(?:[-*_]\s*){3,}$)")
@@ -68,7 +73,10 @@ def _claims(body: str) -> list[str]:
 
 def check_markers(body: str, documents: int) -> str | None:
     """What is wrong with a model's citations, or None."""
-    found = _REF.findall(_masked(body))
+    masked = _masked(body)
+    if _NESTED_DEFINITION.search(masked):
+        return "write no footnote definitions ([^1]: ...); they are added for you."
+    found = _REF.findall(masked)
     known = {str(n) for n in range(1, documents + 1)}
     bad = sorted({m for m in found if m not in known})
     if bad:
@@ -130,5 +138,5 @@ def with_citations(proposal: ProposedChange, titles: dict[str, str]) -> None:
 def footnotes(body: str) -> tuple[set[str], list[str]]:
     """The labels a body refers to, and its definition lines in order."""
     masked = _masked(body)
-    lines = [body[m.start() : m.end()] for m in _DEFINITION.finditer(masked)]
-    return set(_REF.findall(_DEFINITION.sub("", masked))), lines
+    lines = [body[m.start() : m.end()] for m in _NESTED_DEFINITION.finditer(masked)]
+    return set(_REF.findall(_NESTED_DEFINITION.sub("", masked))), lines
