@@ -38,6 +38,7 @@ from kbforge.grounding import (
     write_sidecar,
 )
 from kbforge.hookspecs import PublisherSpec
+from kbforge.layout import check_layout, legacy_concept_path
 from kbforge.links import (
     LinkResolution,
     LinksConfig,
@@ -58,12 +59,14 @@ from kbforge.models import (
     ProposedChange,
     RawRecord,
 )
+from kbforge.publishers._http import TreeListingTruncatedError
 from kbforge.related import with_related
 from kbforge.synthesize import (
     GroundingSynthesizer,
     StubSynthesizer,
     Synthesizer,
     concept_path,
+    sync_branch,
 )
 from kbforge.validate import Failure, run_validators
 
@@ -110,6 +113,8 @@ class Aborted:
 class Published:
     url: str
     systems: frozenset[str] = field(default=frozenset(), compare=False)
+    notes: list[str] = field(default_factory=list, compare=False)
+    """For the operator, and already in the review request."""
 
 
 @dataclass(frozen=True)
@@ -135,6 +140,7 @@ class Planned:
     rebuilt: list[str]  # referrers + arrivals
     deferred: int  # backlog + deferred grounding drift + deferred link drift
     systems: frozenset[str]
+    notes: list[str] = field(default_factory=list, compare=False)
 
 
 class ConfigError(RuntimeError):
@@ -258,20 +264,67 @@ def _scope_failures(by_id: dict[str, CanonicalDocument]) -> list[Failure]:
     return failures
 
 
+def _optional_hook(publisher: PublisherProtocol, name: str) -> Callable | None:
+    """The publisher's own `name`, or None. `PublisherSpec`'s method is a
+    docstring-only default that returns None, so a publisher subclassing the
+    spec without overriding it counts as not having the hook."""
+    hook = getattr(publisher, name, None)
+    inherited = getattr(hook, "__func__", None) is getattr(PublisherSpec, name)
+    return None if inherited else hook
+
+
+def _published_paths(
+    publisher: PublisherProtocol, branch_hint: str, publish_config: dict
+) -> tuple[frozenset[str] | None, str]:
+    """What is already published, or `(None, why it cannot be told)`. Any other
+    forge error propagates: publishing would meet it too."""
+    hook = _optional_hook(publisher, "kbforge_published_paths")
+    name = publisher.kbforge_publisher_info().name
+    if hook is None:
+        return None, f"publisher '{name}' cannot list published files"
+    try:
+        published = hook(branch_hint, publish_config)
+    except TreeListingTruncatedError as exc:
+        return None, str(exc)
+    if published is None:
+        return None, f"publisher '{name}' cannot list published files"
+    return frozenset(published), ""
+
+
+def _unmoved_failures(unmoved: list[str]) -> list[Failure]:
+    """One per system: 300 lines naming 300 files say no more than one."""
+    by_system: dict[str, list[str]] = {}
+    for doc_id in unmoved:
+        by_system.setdefault(doc_id.partition(":")[0], []).append(doc_id)
+    failures = []
+    for system, ids in sorted(by_system.items()):
+        what = (
+            f"1 concept of system '{system}' is still published at a path"
+            if len(ids) == 1
+            else f"{len(ids)} concepts of system '{system}' are still published at "
+            "paths"
+        )
+        failures.append(
+            Failure(
+                law="old-bundle-paths",
+                concept_path=legacy_concept_path(ids[0]),
+                message=(
+                    f"{what} kbforge no longer writes (this one is now "
+                    f"{concept_path(ids[0])})"
+                ),
+            )
+        )
+    return failures
+
+
 def _open_request_hook(
     publisher: PublisherProtocol, needed_by: str
 ) -> Callable[[str, dict], str | None]:
     """The publisher's optional `kbforge_open_request`, or a `ConfigError` naming
-    who needs it (`--chunking`'s wait, or `redo`'s check) and why.
-
-    `PublisherSpec`'s own method is a docstring-only default that returns None,
-    so a publisher subclassing the spec without overriding it would inherit
-    "never open" and chunk into open requests unchecked. It counts as missing."""
-    open_request = getattr(publisher, "kbforge_open_request", None)
-    inherited = (
-        getattr(open_request, "__func__", None) is PublisherSpec.kbforge_open_request
-    )
-    if open_request is None or inherited:
+    who needs it (`--chunking`'s wait, or `redo`'s check) and why. Inheriting the
+    spec's "never open" would chunk into open requests unchecked."""
+    open_request = _optional_hook(publisher, "kbforge_open_request")
+    if open_request is None:
         raise ConfigError(f"{publisher.kbforge_publisher_info().name}: {needed_by}")
     return open_request
 
@@ -350,8 +403,9 @@ def plan(
     (architecture.md §7.5). It fetches, but synthesizes, validates,
     publishes and writes nothing, so it needs no model. `grounds` is the
     synthesizer's class attribute, read without constructing one.
-    `check_open_requests=False` skips both chunk `Waiting` checks, for a caller
-    without the publisher's credentials."""
+    `check_open_requests=False` skips both chunk `Waiting` checks and the check
+    for files at old bundle paths, for a caller without the publisher's
+    credentials."""
     outcome = _run(
         connector,
         publisher,
@@ -815,6 +869,32 @@ def _run(
     if scope_failures:
         return Aborted(failures=scope_failures)
 
+    # A bundle published before 0.18.0 has its concepts at paths without the
+    # system. Publishing one at its new path would leave the old file behind for
+    # good, so the repository is asked, every time there is something to
+    # publish: a recorded "already migrated" would outlive a dry run, a mistyped
+    # branch or a reverted migration. Over the whole system, and with the
+    # backlog and the tombstones, not just what this chunk renders.
+    layout_notes: list[str] = []
+    unchecked: list[str] = []
+    if check_open_requests:
+        leading = [d.doc_id for d in synth_docs] or list(changeset.removed)
+        hint = sync_branch(leading[0].partition(":")[0] if leading else "source")
+        published, why = _published_paths(publisher, hint, publish_config)
+        if published is None:
+            unchecked = [f"could not check the bundle for files at old paths: {why}"]
+        else:
+            ours = {d.doc_id for d in docs}
+            ours |= {d.doc_id for d in mirror_docs if d.anchor.system in systems}
+            layout = check_layout(ours, ours | by_id.keys(), published)
+            if layout.unmoved:
+                return Aborted(failures=_unmoved_failures(layout.unmoved))
+            layout_notes = [
+                f"{legacy_concept_path(i)}: an older copy of {concept_path(i)} is "
+                "still published; delete it"
+                for i in layout.duplicated
+            ]
+
     if until_synthesis:
         return Planned(
             added=sorted(x for x in changeset.added if x not in backlog),
@@ -825,6 +905,7 @@ def _run(
             rebuilt=sorted(rebuilt),
             deferred=len(backlog) + len(deferred_drift) + len(deferred_link_drift),
             systems=reported_systems,
+            notes=unchecked,
         )
 
     grounding_map: dict[str, list[CanonicalDocument]] = {}
@@ -860,6 +941,7 @@ def _run(
         proposal = synthesizer.synthesize(synth_docs, chunk_changeset, existing)
     proposal.summary.grounding_notes.extend(grounding_notes)
     proposal.summary.grounding_notes.extend(link_notes)
+    proposal.summary.grounding_notes.extend(layout_notes + unchecked)
 
     # Assigned here, never taken from the synthesizer: deletion is structure,
     # not prose, so an LLM synthesizer cannot delete a file it dislikes.
@@ -1054,7 +1136,7 @@ def _run(
         # An unchunked publish supersedes any record an earlier chunked run
         # left: redo would otherwise roll back to a state this run overwrote.
         _chunk_slot(state_path, info.name, config).unlink(missing_ok=True)
-    return Published(url=url, systems=reported_systems)
+    return Published(url=url, systems=reported_systems, notes=unchecked)
 
 
 def redo(

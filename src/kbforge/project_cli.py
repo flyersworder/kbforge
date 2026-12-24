@@ -510,8 +510,9 @@ def _plan_sources(project: Project, names: list[str]) -> int:
         owners = _owners(project, planned, rs.name)
         if rs.publisher_problems:
             print(
-                f"{prefix}note: open request unknown "
-                f"({'; '.join(rs.publisher_problems)}); a run may wait instead"
+                f"{prefix}note: open request and published paths unknown "
+                f"({'; '.join(rs.publisher_problems)}); a run may wait or refuse "
+                "instead"
             )
         outcome = _execute(
             lambda rs=rs, owners=owners: plan(
