@@ -1522,8 +1522,9 @@ def test_a_source_that_never_fetched_anything_records_its_new_config(at, capsys)
 
 OLD_PATHS_HINT = (
     "hint: merge any open kbforge request, run `kbforge migrate-paths` in a checkout "
-    "of the bundle repository, and merge that change. If it already ran, move or "
-    "delete the files it listed by hand."
+    "of the bundle repository, and merge that change. If it already ran, move the "
+    "files it listed by hand; if it lists none, the file is another source's: run "
+    "that source first."
 )
 
 

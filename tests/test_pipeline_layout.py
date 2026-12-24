@@ -199,8 +199,8 @@ def test_both_copies_publish_with_a_note_naming_the_old_one(tmp_path):
     publisher = _Publisher(OLD, NEW)
     assert isinstance(_run(tmp_path, [_doc("42")], publisher), Published)
     assert (
-        f"{OLD}: an older copy of {NEW} is still published; delete it"
-        in publisher.changes[0].summary.grounding_notes
+        f"{OLD}: probably an older copy of {NEW}; delete it if its first source "
+        "is products:42" in publisher.changes[0].summary.grounding_notes
     )
 
 

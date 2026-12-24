@@ -2,13 +2,24 @@
 ones (architecture.md §7.5). Helpers are local: tests/ is not a package."""
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
 
 from kbforge import project_cli
 from kbforge.__main__ import main
+from kbforge.canonical import content_hash
+from kbforge.models import (
+    CanonicalDocument,
+    ConnectorInfo,
+    Cursor,
+    FetchResult,
+    ResourceAnchor,
+)
+from kbforge.pipeline import Planned, Published, plan, run
 from kbforge.publishers._http import PublishError
 from kbforge.publishers.dry_run import DryRunPublisher
 from kbforge.retired import (
@@ -337,3 +348,96 @@ def test_an_unreadable_record_is_reported(at, capsys):
         capsys.readouterr()
         assert main(argv) == 2
         assert "retired.json: " in capsys.readouterr().out
+
+
+# --- a fetch that could not read everything --------------------------------
+
+
+class _Partial:
+    """`catalog` with some documents missing from the fetch."""
+
+    def __init__(self, *native_ids: str, complete: bool):
+        self.native_ids, self.complete = native_ids, complete
+
+    def kbforge_connector_info(self):
+        return ConnectorInfo(name="c", version="0", source_system="t")
+
+    def kbforge_validate_config(self, config):
+        return []
+
+    def kbforge_fetch(self, config, cursor):
+        return FetchResult(
+            records=[], cursor=Cursor(connector="c"), complete=self.complete
+        )
+
+    def kbforge_normalize(self, records):
+        docs = []
+        for native_id in self.native_ids:
+            doc = CanonicalDocument(
+                anchor=ResourceAnchor(
+                    system="catalog",
+                    native_id=native_id,
+                    retrieved_at=datetime(2024, 1, 1, tzinfo=UTC),
+                    content_hash="",
+                ),
+                doc_id=f"catalog:{native_id}",
+                title=native_id,
+                text="t",
+            )
+            doc.anchor.content_hash = content_hash(doc)
+            docs.append(doc)
+        return docs
+
+
+def test_an_incomplete_fetch_removes_nothing_yet_and_says_so(tmp_path, requests):
+    common: dict[str, Any] = {
+        "config": {},
+        "mirror": str(tmp_path / "mirror"),
+        "state_dir": str(tmp_path / "state"),
+        "publish_config": {"out_dir": str(tmp_path / "out")},
+        "retired": [OLD],
+    }
+    note = (
+        "system 'products' was given up by this source, but this fetch was "
+        "incomplete: 2 concepts are removed once one is complete"
+    )
+    planned = plan(
+        _Partial("1", complete=False), DryRunPublisher(), grounds=False, **common
+    )
+    assert isinstance(planned, Planned)
+    assert planned.retired == [] and planned.notes == [note]
+    first = run(_Partial("1", complete=False), DryRunPublisher(), **common)
+    assert isinstance(first, Published) and first.held
+    assert first.notes == [note]
+    assert requests[-1].files_removed == []
+    assert note in requests[-1].summary.grounding_notes
+
+    second = run(_Partial("1", "2", complete=True), DryRunPublisher(), **common)
+    assert isinstance(second, Published) and not second.held
+    assert requests[-1].files_removed == [
+        _path("products", "1"),
+        _path("products", "2"),
+    ]
+
+
+def test_a_reset_sources_live_concept_is_not_called_a_leftover(
+    at, requests, monkeypatch
+):
+    """`all:guide/a.md` used to live where `guide:a.md` lives now, and `guide`
+    has just been reset, so only its retired record knows that file."""
+    (at / "all" / "guide").mkdir(parents=True)
+    (at / "all" / "guide" / "a.md").write_text("---\ntitle: a\n---\na\n")
+    _docs(at, "guide", "a")
+    _project(at, {"all": _source("./all", "all"), "g": _source("./guide", "guide")})
+    assert main(["run"]) == 0
+    live = "concepts/guide/a/overview.md"
+    _published(monkeypatch, live, "concepts/all/guide/a/overview.md")
+    assert main(["reset", "g", "--yes"]) == 0
+    (at / "all" / "guide" / "a.md").write_text("---\ntitle: a\n---\nnew\n")
+    assert main(["run", "all"]) == 0
+    assert not any(live in n for n in requests[-1].summary.grounding_notes)
+
+    _published(monkeypatch, live)
+    (at / "all" / "guide" / "a.md").write_text("---\ntitle: a\n---\nnewer\n")
+    assert main(["plan", "all"]) == 0
+    assert main(["run", "all"]) == 0

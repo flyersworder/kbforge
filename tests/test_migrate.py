@@ -217,7 +217,7 @@ def test_files_kbforge_cannot_identify_are_left_and_listed():
     m = plan_migration(files)
     assert m.moves == {} and m.problems == []
     assert m.leftovers == [
-        "concepts/bad/overview.md: no kbforge id in its frontmatter",
+        "concepts/bad/overview.md: its frontmatter could not be parsed",
         "concepts/bin/overview.md: no kbforge id in its frontmatter",
         "concepts/hand/overview.md: no kbforge id in its frontmatter",
         f"concepts/lost/overview.md: holds p:42, which belongs at {N42}",
@@ -285,6 +285,43 @@ def test_blocked_refuses_what_would_escape_or_overwrite():
         "file, not a folder",
         "concepts/7 cannot move to concepts/p/.Git/config: git reserves that name",
     ]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "reviewed: 2024-02-30",
+        "at: 2024-02-20 25:00:00",
+        "x: " + "[" * 3000,
+        "x: !mine 1",
+    ],
+)
+def test_a_value_yaml_cannot_read_leaves_that_file_only(line):
+    files = {**_old("p:7"), P42: _concept("p:42", extra=line + "\n")}
+    m = plan_migration(files)
+    assert m.moves == {P7: N7} and m.problems == []
+    assert m.leftovers == [f"{P42}: its frontmatter could not be parsed"]
+
+
+def test_a_rerun_repairs_links_to_a_file_moved_by_hand():
+    """The first run could not follow a link to a file it could not identify."""
+    files = {N42: _concept("p:42", [P7]), N7: _concept("p:7")}
+    m = plan_migration(files)
+    _clean(m)
+    assert m.moves == {}
+    assert m.rewrites == {N42: _concept("p:42", [N7])}
+
+
+def test_a_link_to_an_old_path_in_use_again_is_not_repaired():
+    shared = "concepts/notes/a/overview.md"
+    files = {
+        shared: _concept("notes:a.md"),
+        "concepts/local_files/notes/a/overview.md": _concept("local_files:notes/a.md"),
+        N42: _concept("p:42", [shared]),
+    }
+    m = plan_migration(files)
+    _clean(m)
+    assert m.rewrites == {}
 
 
 # --- the other files in a concept's folder ---------------------------------
@@ -784,3 +821,88 @@ def test_a_git_that_cannot_say_what_it_ignores_is_a_refusal(
     assert _migrate(repo) == 1
     assert "could not ask git what it ignores: fatal: no" in capsys.readouterr().out
     assert _read(repo) == BUNDLE
+
+
+def test_an_interrupt_partway_says_how_to_restore(tmp_path, monkeypatch, capsys):
+    repo = _checkout(tmp_path / "kb", BUNDLE)
+
+    def interrupted(self, data):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(Path, "write_bytes", interrupted)
+    assert _migrate(repo) == 1
+    out = capsys.readouterr().out
+    assert "Stopped partway: interrupted" in out
+    assert "git reset --hard && git clean -fd" in out
+
+
+# --- a file system that ignores case (macOS, Windows) ----------------------
+
+
+@pytest.fixture
+def ignores_case(tmp_path):
+    (tmp_path / "probe").touch()
+    if not (tmp_path / "PROBE").exists():
+        pytest.skip("this file system tells case apart")
+
+
+def _committed(repo: Path) -> set[str]:
+    _git(repo, "add", "-A")
+    return set(_git(repo, "ls-files").splitlines())
+
+
+@pytest.mark.usefixtures("ignores_case")
+def test_an_old_folder_named_like_the_system_does_not_swallow_it(tmp_path):
+    files = {
+        "concepts/Handbook/overview.md": _concept("handbook:Handbook.md"),
+        "concepts/leave/overview.md": _concept("handbook:leave.md"),
+    }
+    repo = _checkout(tmp_path / "kb", files)
+    assert _migrate(repo) == 0
+    assert _committed(repo) == {
+        "concepts/handbook/Handbook/overview.md",
+        "concepts/handbook/leave/overview.md",
+    }
+    _git(repo, "reset", "--hard")
+    _git(repo, "clean", "-fd")
+    assert _read(repo) == files
+
+
+@pytest.mark.usefixtures("ignores_case")
+@pytest.mark.parametrize("stays", [".DS_Store", "empty/"])
+def test_a_folder_that_stays_under_another_case_is_a_refusal(tmp_path, capsys, stays):
+    files = {
+        "concepts/Handbook/overview.md": _concept("handbook:Handbook.md"),
+        ".gitignore": b".DS_Store\n",
+    }
+    repo = _checkout(tmp_path / "kb", files)
+    left = repo / "concepts" / "Handbook" / stays
+    left.mkdir() if stays.endswith("/") else left.write_bytes(b"x")
+    before = _read(repo)
+    assert _migrate(repo) == 1
+    assert _read(repo) == before
+    assert (
+        "concepts/handbook and concepts/Handbook are one folder on this file system"
+        in capsys.readouterr().out
+    )
+
+
+@pytest.mark.usefixtures("ignores_case")
+def test_two_systems_differing_by_case_are_a_refusal(tmp_path, capsys):
+    repo = _checkout(tmp_path / "kb", _old("Kb:one", "kb:two"))
+    assert _migrate(repo) == 1
+    assert "are one folder on this file system" in capsys.readouterr().out
+
+
+def test_a_move_that_did_not_land_where_planned_is_reported(
+    tmp_path, monkeypatch, capsys
+):
+    repo = _checkout(tmp_path / "kb", BUNDLE)
+    real = os.replace
+
+    def misplaced(src, dst):
+        real(src, str(dst).replace("/p/7/", "/p/42/x"))
+
+    monkeypatch.setattr(os, "replace", misplaced)
+    assert _migrate(repo) == 1
+    assert f"Stopped partway: {N7} is not where it was put" in capsys.readouterr().out

@@ -362,6 +362,12 @@ def _load(
     return sources, entries
 
 
+def _forgotten(retired: dict[str, list[Retired]]) -> set[str]:
+    """Documents `reset` took out of the mirror. Their concepts may still be
+    published, so their paths are not another document's leftovers."""
+    return {i for records in retired.values() for r in records for i in r.doc_ids}
+
+
 def _read_retired(state: Path) -> dict[str, list[Retired]] | None:
     """None, after saying why, if the record cannot be read."""
     try:
@@ -552,6 +558,7 @@ def _plan_sources(project: Project, names: list[str]) -> int:
                 owners=owners,
                 previous_systems=_previous_systems(rs, planned.get(rs.name)),
                 retired=retired.get(rs.name, []),
+                known=_forgotten(retired),
                 check_open_requests=not rs.publisher_problems,
             ),
             rs.connector_name,
@@ -678,6 +685,7 @@ def _run_sources(project: Project, names: list[str]) -> int:
                 owners=owners,
                 previous_systems=_previous_systems(rs, entries.get(rs.name)),
                 retired=retired.get(rs.name, []),
+                known=_forgotten(retired),
             ),
             rs.connector_name,
         )
@@ -694,7 +702,7 @@ def _run_sources(project: Project, names: list[str]) -> int:
                 retired[rs.name] = after_run(
                     retired[rs.name],
                     result.systems,
-                    removed=isinstance(result, Published) and not result.pending,
+                    removed=isinstance(result, Published) and not result.held,
                 )
                 write_retired(project.state(), retired)
     return code

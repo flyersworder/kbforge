@@ -17,7 +17,8 @@ import posixpath
 import re
 import subprocess
 import tempfile
-from collections.abc import Mapping
+import unicodedata
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from urllib.parse import unquote
@@ -81,14 +82,16 @@ def _text(content: bytes) -> str | None:
         return None
 
 
-def _front(text: str) -> dict:
+def _front(text: str) -> dict | None:
+    """The frontmatter, {} if there is none, None if it cannot be parsed. PyYAML
+    raises its own errors, but also ValueError on a date like 2024-02-30."""
     match = _FRONT.match(text)
     if match is None:
         return {}
     try:
         data = yaml.safe_load(match.group(1))
-    except yaml.YAMLError:
-        return {}
+    except (yaml.YAMLError, ValueError, RecursionError):
+        return None
     return data if isinstance(data, dict) else {}
 
 
@@ -146,6 +149,8 @@ def _rewrite(text: str, moved: Mapping[str, str]) -> tuple[str, int] | None:
     front, in_front = _rewrite_links(match.group(1), moved)
     body, in_body = _rewrite_section(text[match.end(1) :], moved)
     before, after = _front(text), _front(text[: match.start(1)] + front + "\n---\n")
+    if before is None or after is None:
+        return None
     old = before.pop("links", None)
     if in_front and (
         not isinstance(old, list)
@@ -202,13 +207,17 @@ def plan_migration(files: Mapping[str, bytes]) -> Migration:
     folders: dict[str, str] = {}  # every concept's folder to its folder afterwards
     leftovers: list[str] = []
 
-    owners = {
-        path: owner_id(_front(_text(files[path]) or ""))
+    fronts = {
+        path: _front(_text(files[path]) or "")
         for path in sorted(files)
         if path.startswith("concepts/") and posixpath.basename(path) == "overview.md"
     }
+    owners = {path: owner_id(front or {}) for path, front in fronts.items()}
     for path, doc_id in owners.items():
         folders[posixpath.dirname(path)] = posixpath.dirname(path)
+        if fronts[path] is None:
+            leftovers.append(f"{path}: its frontmatter could not be parsed")
+            continue
         if doc_id is None:
             leftovers.append(f"{path}: no kbforge id in its frontmatter")
             continue
@@ -221,6 +230,9 @@ def plan_migration(files: Mapping[str, bytes]) -> Migration:
         if path == new:
             current.add(new)
             rewritable.append(path)
+            if old not in files:
+                # Moved earlier, perhaps by hand, which left links to it behind.
+                moved[old] = concept_path(doc_id)
         elif path != old:
             leftovers.append(f"{path}: holds {doc_id}, which belongs at {new}")
         elif owners.get(new) == doc_id:
@@ -417,10 +429,40 @@ def _plan_checkout(bundle: Path) -> Migration:
     )
 
 
+def _name_key(bundle: Path) -> Callable[[str], str]:
+    """Maps a path to what this file system tells names apart by. macOS and
+    Windows ignore case, and macOS also how accents are encoded."""
+    probe = "CONCEPTS"
+    if not os.path.lexists(bundle / probe) or probe in os.listdir(bundle):
+        return lambda path: path
+    return lambda path: unicodedata.normalize("NFC", path).casefold()
+
+
+def _disk_files(bundle: Path) -> Iterator[str]:
+    """What is really under `concepts/`, spelled as the disk spells it: files,
+    links and empty folders."""
+    for root, dirs, names in os.walk(bundle / "concepts"):
+        here = Path(root).relative_to(bundle).as_posix()
+        links = [d for d in dirs if (Path(root) / d).is_symlink()]
+        yield from (f"{here}/{name}" for name in [*names, *links])
+        if not dirs and not names:
+            yield f"{here}/"
+
+
 def _blocked_on_disk(bundle: Path, moves: Mapping[str, str]) -> list[str]:
+    key = _name_key(bundle)
+    moving = {key(old) for old in moves}
+    # Every folder there will be afterwards, by key: two spellings of one key
+    # would silently become one folder, under whichever name was there first.
+    folders = {
+        key(folder): folder
+        for path in _disk_files(bundle)
+        if key(path) not in moving
+        for folder in _folders_above(path)
+    }
     problems: set[str] = set()
     for old, new in moves.items():
-        if new not in moves and os.path.lexists(bundle / new):
+        if key(new) not in moving and os.path.lexists(bundle / new):
             problems.add(
                 f"{old} cannot move to {new}: a file git does not track is there"
             )
@@ -428,36 +470,50 @@ def _blocked_on_disk(bundle: Path, moves: Mapping[str, str]) -> list[str]:
             here = bundle / folder
             # A link is refused too: writing through it can leave the bundle.
             if here.is_symlink() or (
-                folder not in moves and here.exists() and not here.is_dir()
+                key(folder) not in moving and here.exists() and not here.is_dir()
             ):
                 problems.add(
                     f"{old} cannot move to {new}: {folder} is not a plain folder"
                 )
+            elif (other := folders.setdefault(key(folder), folder)) != folder:
+                problems.add(
+                    f"{folder} and {other} are one folder on this file system; remove "
+                    "what git does not track there, or run this on Linux"
+                )
+                break
     return sorted(problems)
+
+
+def _remove_emptied(bundle: Path, moves: Iterable[str]) -> None:
+    for old in moves:
+        for folder in _folders_above(old):
+            if folder == "concepts":
+                break
+            try:
+                (bundle / folder).rmdir()
+            except OSError:  # not empty, or already gone with an earlier file
+                if (bundle / folder).exists():
+                    break
 
 
 def apply_migration(bundle: Path, m: Migration) -> None:
     """Carry out a plan without problems. Every file is set aside before any is
-    put down, because one concept's old path can be another's new one."""
+    put down, because one concept's old path can be another's new one. The
+    emptied folders go in between: on a file system that ignores case, an old
+    `Handbook/` would otherwise take in all of system `handbook`."""
     aside = Path(tempfile.mkdtemp(prefix=".kbforge-migrate-", dir=bundle))
     order = list(m.moves.items())
     for i, (old, _) in enumerate(order):
         os.replace(bundle / old, aside / str(i))
+    _remove_emptied(bundle, m.moves)
     for i, (_, new) in enumerate(order):
         (bundle / new).parent.mkdir(parents=True, exist_ok=True)
         os.replace(aside / str(i), bundle / new)
     aside.rmdir()
     for path, content in m.rewrites.items():
         (bundle / path).write_bytes(content)
-    for old in m.moves:
-        folder = posixpath.dirname(old)
-        while folder not in ("", "concepts"):
-            try:
-                (bundle / folder).rmdir()
-            except OSError:  # not empty, or already gone with an earlier file
-                if (bundle / folder).exists():
-                    break
-            folder = posixpath.dirname(folder)
+    if lost := set(m.moves.values()) - set(_disk_files(bundle)):
+        raise OSError(f"{min(lost)} is not where it was put")
 
 
 def _count(n: int, noun: str) -> str:
@@ -478,8 +534,8 @@ def cmd_migrate_paths(bundle: Path) -> int:
     if changed:
         try:
             apply_migration(bundle, m)
-        except OSError as exc:
-            print(f"Stopped partway: {exc}")
+        except (OSError, KeyboardInterrupt) as exc:
+            print(f"Stopped partway: {str(exc) or 'interrupted'}")
             print(f"Restore the bundle folder by running in it: {UNDO}")
             return 1
         others = len(m.moves) - m.concepts
@@ -492,6 +548,7 @@ def cmd_migrate_paths(bundle: Path) -> int:
     if m.leftovers:
         print(f"\n{_count(len(m.leftovers), 'file')} left for you to move or delete:")
         print(*(f"  {line}" for line in m.leftovers), sep="\n")
+        print("Then commit, and run this again to update the links to them.")
     if m.mentions:
         print(f"\n{_count(len(m.mentions), 'other reference')} to check by hand:")
         print(*(f"  {line}" for line in m.mentions), sep="\n")

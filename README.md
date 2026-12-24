@@ -22,6 +22,7 @@ fetch: no model call, no pull request.
 
 - [Quickstart](#quickstart)
 - [The project file](#the-project-file)
+- [Upgrading to 0.18](#upgrading-to-018)
 - [Publishing to GitHub or GitLab](#publishing-to-github-or-gitlab)
   - [Large first runs](#large-first-runs)
   - [Links no source carries](#links-no-source-carries)

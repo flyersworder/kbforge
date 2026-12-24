@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 import posixpath
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from hashlib import sha256
 from pathlib import Path
@@ -120,8 +120,9 @@ class Published:
     """For the operator, and already in the review request."""
     retired: list[str] = field(default_factory=list, compare=False)
     """doc_ids of a system this source gave up, whose concepts are removed."""
-    pending: bool = False
-    """More follows in later chunks, removals of `retired` documents included."""
+    held: bool = False
+    """Removals of a given-up system's concepts are still to come: more chunks
+    follow, or the fetch was incomplete."""
 
 
 @dataclass(frozen=True)
@@ -299,6 +300,10 @@ def _published_paths(
     return frozenset(published), ""
 
 
+def _per_system(doc_ids: Iterable[str]) -> list[tuple[str, int]]:
+    return sorted(Counter(i.partition(":")[0] for i in doc_ids).items())
+
+
 def _unmoved_failures(unmoved: list[str]) -> list[Failure]:
     """One per system: 300 lines naming 300 files say no more than one."""
     by_system: dict[str, list[str]] = {}
@@ -330,7 +335,7 @@ def _open_request_hook(
 ) -> Callable[[str, dict], str | None]:
     """The publisher's optional `kbforge_open_request`, or a `ConfigError` naming
     who needs it (`--chunking`'s wait, or `redo`'s check) and why. Inheriting the
-    spec's "never open" would chunk into open requests unchecked."""
+    spec's "never open" would chunk into open requests operator_notes."""
     open_request = _optional_hook(publisher, "kbforge_open_request")
     if open_request is None:
         raise ConfigError(f"{publisher.kbforge_publisher_info().name}: {needed_by}")
@@ -367,6 +372,7 @@ def run(
     owners: Mapping[str, str] | None = None,
     previous_systems: frozenset[str] = frozenset(),
     retired: Sequence[Retired] = (),
+    known: Collection[str] = (),
 ) -> NoOp | Aborted | Published | Waiting:
     synthesizer = synthesizer or StubSynthesizer()
     outcome = _run(
@@ -384,6 +390,7 @@ def run(
         owners=owners,
         previous_systems=previous_systems,
         retired=retired,
+        known=known,
         grounds=getattr(synthesizer, "grounds", False),
         until_synthesis=False,
         check_open_requests=True,
@@ -408,6 +415,7 @@ def plan(
     owners: Mapping[str, str] | None = None,
     previous_systems: frozenset[str] = frozenset(),
     retired: Sequence[Retired] = (),
+    known: Collection[str] = (),
     check_open_requests: bool = True,
 ) -> NoOp | Aborted | Waiting | Planned:
     """What `run()` would do now: `run()`'s own body, stopped before synthesis
@@ -432,6 +440,7 @@ def plan(
         owners=owners,
         previous_systems=previous_systems,
         retired=retired,
+        known=known,
         grounds=grounds,
         until_synthesis=True,
         check_open_requests=check_open_requests,
@@ -456,6 +465,7 @@ def _run(
     owners: Mapping[str, str] | None,
     previous_systems: frozenset[str],
     retired: Sequence[Retired],
+    known: Collection[str],
     grounds: bool,
     until_synthesis: bool,
     check_open_requests: bool,
@@ -889,7 +899,7 @@ def _run(
     # branch or a reverted migration. Over the whole system, and with the
     # backlog and the tombstones, not just what this chunk renders.
     layout_notes: list[str] = []
-    unchecked: list[str] = []
+    operator_notes: list[str] = []
     published: frozenset[str] | None = None
     # Concepts of a system this source gave up (§7.5). Never what makes a run
     # publish: they go with the next request, and under chunked review with the
@@ -901,25 +911,36 @@ def _run(
         hint = sync_branch(leading[0].partition(":")[0] if leading else "source")
         published, why = _published_paths(publisher, hint, publish_config)
         if published is None:
-            unchecked = [f"could not check the bundle for files at old paths: {why}"]
+            operator_notes = [
+                f"could not check the bundle for files at old paths: {why}"
+            ]
         else:
             ours = {d.doc_id for d in docs}
             ours |= {d.doc_id for d in mirror_docs if d.anchor.system in systems}
             ours |= set(given_up)
-            layout = check_layout(ours, ours | by_id.keys(), published)
+            layout = check_layout(ours, {*ours, *by_id, *known}, published)
             if layout.unmoved:
                 return Aborted(failures=_unmoved_failures(layout.unmoved))
             layout_notes = [
-                f"{legacy_concept_path(i)}: an older copy of {concept_path(i)} is "
-                "still published; delete it"
+                f"{legacy_concept_path(i)}: probably an older copy of "
+                f"{concept_path(i)}; delete it if its first source is {i}"
                 for i in layout.duplicated
             ]
 
     pending = bool(backlog or deferred_drift or deferred_link_drift)
+    # An incomplete fetch may be missing the replacements (§4.2).
+    held = pending or not result.complete
+    if given_up and not result.complete:
+        operator_notes += [
+            f"system '{system}' was given up by this source, but this fetch was "
+            f"incomplete: {n} concept{' is' if n == 1 else 's are'} removed once "
+            "one is complete"
+            for system, n in _per_system(given_up)
+        ]
     kept = {posixpath.normpath(concept_path(i)) for i in live}
     leaving = {
         doc_id: path
-        for doc_id in ([] if pending else given_up)
+        for doc_id in ([] if held else given_up)
         if (path := posixpath.normpath(concept_path(doc_id))) not in kept
         and (not published or path in published)
     }
@@ -934,7 +955,7 @@ def _run(
             rebuilt=sorted(rebuilt),
             deferred=len(backlog) + len(deferred_drift) + len(deferred_link_drift),
             systems=reported_systems,
-            notes=unchecked,
+            notes=operator_notes,
             retired=sorted(leaving),
         )
 
@@ -971,7 +992,7 @@ def _run(
         proposal = synthesizer.synthesize(synth_docs, chunk_changeset, existing)
     proposal.summary.grounding_notes.extend(grounding_notes)
     proposal.summary.grounding_notes.extend(link_notes)
-    proposal.summary.grounding_notes.extend(layout_notes + unchecked)
+    proposal.summary.grounding_notes.extend(layout_notes + operator_notes)
 
     # Assigned here, never taken from the synthesizer: deletion is structure,
     # not prose, so an LLM synthesizer cannot delete a file it dislikes.
@@ -981,7 +1002,7 @@ def _run(
     proposal.summary.claims_removed = sorted(
         {*proposal.summary.claims_removed, *leaving.values()}
     )
-    for system, n in sorted(Counter(i.partition(":")[0] for i in leaving).items()):
+    for system, n in _per_system(leaving):
         proposal.summary.grounding_notes.append(
             f"system '{system}' was given up by this source: {n} "
             f"concept{'' if n == 1 else 's'} removed"
@@ -1178,9 +1199,9 @@ def _run(
     return Published(
         url=url,
         systems=reported_systems,
-        notes=unchecked,
+        notes=operator_notes,
         retired=sorted(leaving),
-        pending=pending,
+        held=held,
     )
 
 
