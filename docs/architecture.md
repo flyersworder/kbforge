@@ -840,10 +840,9 @@ overwrote each other's slot. That silently crossed the connector-owned
 `payload` between two systems, and once the slot began carrying `systems` it
 was worse: an empty-fetch run inherited a sibling's scope and published that
 system's concepts on that system's branch, the branch-per-system violation the
-scoping exists to prevent. A slot written before this keying is read once for
-its payload, with its `systems` dropped, so upgrading costs at most one run's
-drift scan rather than a full re-fetch. Nothing here fans out: each run still
-fetches one system and publishes one system's concepts.
+scoping exists to prevent. A slot written before this keying (0.8.0) is never
+read: upgrading from that far back costs one full fetch. Nothing here fans out:
+each run still fetches one system and publishes one system's concepts.
 
 The shared mirror has one cost the shared bundle does not absorb: `concept_path`
 drops the system prefix, so `wiki:readme.md` and `notes:readme.md` render one
