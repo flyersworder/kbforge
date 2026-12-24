@@ -15,6 +15,7 @@ from datetime import datetime
 from pathlib import Path
 
 from kbforge.canonical import content_hash
+from kbforge.connectors._system import system_problems
 from kbforge.hookspecs import hookimpl
 from kbforge.models import (
     CanonicalDocument,
@@ -25,6 +26,7 @@ from kbforge.models import (
     ResourceAnchor,
 )
 
+# The connector's name, and the `system` its documents get unless config sets one.
 _SYSTEM = "git_commits"
 _UNIT = "\x1f"  # field separator inside one commit's formatted record
 # sha, author name, author email, author date (ISO), committer date (ISO), subject,
@@ -67,7 +69,7 @@ class GitCommitsConnector:
             not isinstance(max_commits, int) or isinstance(max_commits, bool)
         ):
             problems.append(f"config 'max_commits' must be an int: {max_commits!r}")
-        return problems
+        return problems + system_problems(config)
 
     @hookimpl
     def kbforge_fetch(self, config: dict, cursor: Cursor | None) -> FetchResult:
@@ -101,6 +103,7 @@ class GitCommitsConnector:
             records.append(
                 RawRecord(
                     anchor_hint={
+                        "system": config.get("system", _SYSTEM),
                         "native_id": sha,
                         "url": None,
                         "retrieved_at": cdate,
@@ -126,8 +129,9 @@ class GitCommitsConnector:
         for rec in records:
             hint = rec.anchor_hint
             sha = hint["native_id"]
+            system = hint.get("system", _SYSTEM)
             anchor = ResourceAnchor(
-                system=_SYSTEM,
+                system=system,
                 native_id=sha,
                 url=hint.get("url"),
                 retrieved_at=datetime.fromisoformat(hint["retrieved_at"]),
@@ -135,7 +139,7 @@ class GitCommitsConnector:
             )
             doc = CanonicalDocument(
                 anchor=anchor,
-                doc_id=f"{_SYSTEM}:{sha}",
+                doc_id=f"{system}:{sha}",
                 title=hint.get("subject") or sha[:12],
                 text=rec.payload.decode("utf-8").strip(),
                 structured={

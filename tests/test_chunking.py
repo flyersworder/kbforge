@@ -234,3 +234,23 @@ def test_owned_paths_cover_the_described_sidecar():
     from kbforge.mirror import slot_key
 
     assert f"_described/{slot_key('sys:x.md')}.json" in owned_paths("sys:x.md")
+
+
+def test_restore_replaces_a_slot_whole(tmp_path: Path):
+    """`redo` writes mirror slots too, so it must not tear one either (#29)."""
+    mirror, slot = tmp_path / "mirror", tmp_path / "mirror" / "a.json"
+    mirror.mkdir()
+    slot.write_text("newer", "utf-8")
+    with slot.open(encoding="utf-8") as reader:
+        restore(_rec(mirror={"a.json": "older"}), mirror, tmp_path / "cursor.json")
+        assert reader.read() == "newer"
+    assert slot.read_text("utf-8") == "older"
+
+
+def test_a_record_is_replaced_whole(tmp_path: Path):
+    path = tmp_path / "chunk.json"
+    write_record(path, _rec(pending=True))
+    before = path.read_text("utf-8")
+    with path.open(encoding="utf-8") as reader:
+        write_record(path, _rec(pending=False))
+        assert reader.read() == before

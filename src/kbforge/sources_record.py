@@ -8,11 +8,11 @@ silent), the systems its last run fetched (ownership, architecture.md
 
 from __future__ import annotations
 
-import os
-import tempfile
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, TypeAdapter
+
+from kbforge.atomic import write_text_atomic
 
 FILE = "sources.json"
 
@@ -40,16 +40,6 @@ def read_sources(state: Path) -> dict[str, SourceEntry]:
 
 
 def write_sources(state: Path, entries: dict[str, SourceEntry]) -> None:
-    """Atomic: a temp file in the same directory, then `os.replace`, so a crash
-    leaves the old record or the new one, never half of one."""
-    state = Path(state)
-    state.mkdir(parents=True, exist_ok=True)
-    data = _ENTRIES.dump_json(entries, indent=2) + b"\n"
-    fd, tmp = tempfile.mkstemp(dir=state, prefix=".sources-", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(data)
-        os.replace(tmp, state / FILE)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+    """Atomic, so a crash leaves the old record or the new one."""
+    data = _ENTRIES.dump_json(entries, indent=2).decode("utf-8")
+    write_text_atomic(Path(state) / FILE, data + "\n")

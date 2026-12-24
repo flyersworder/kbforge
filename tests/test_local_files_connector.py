@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from kbforge.canonical import assert_stability
 from kbforge.connectors.local_files import LocalFilesConnector
 
@@ -216,3 +218,51 @@ def test_an_empty_grounded_by_key_is_not_a_crash(tmp_path: Path):
     result = conn.kbforge_fetch({"path": str(tmp_path)}, None)
     docs = conn.kbforge_normalize(result.records)
     assert docs[0].grounded_by == [] and docs[0].relations == []
+
+
+def test_a_configured_system_names_every_identity(tmp_path: Path):
+    _write(tmp_path, "apps/x.md", DOC)
+    conn = LocalFilesConnector()
+    cfg = {"path": str(tmp_path), "system": "handbook"}
+    assert conn.kbforge_validate_config(cfg) == []
+    result = conn.kbforge_fetch(cfg, None)
+    [doc] = conn.kbforge_normalize(result.records)
+    assert doc.doc_id == "handbook:apps/x.md"
+    assert doc.anchor.system == "handbook"
+    assert doc.relations == ["handbook:apps/y"]
+    # The cursor slot is named after the connector, whatever the system.
+    assert result.cursor.connector == "local_files"
+
+
+@pytest.mark.parametrize(
+    "system",
+    [
+        "",
+        None,
+        7,
+        "a:b",
+        "a/b",
+        "a b",
+        "a.lock",
+        "-a",
+        "a\n",
+    ],
+)
+def test_a_system_unfit_for_a_doc_id_or_a_branch_is_rejected(tmp_path: Path, system):
+    [problem] = LocalFilesConnector().kbforge_validate_config(
+        {"path": str(tmp_path), "system": system}
+    )
+    assert problem.startswith("config 'system' must be a short identifier")
+    assert repr(system) in problem
+
+
+def test_a_record_naming_no_system_gets_the_default(tmp_path: Path):
+    """Records are a public shape: one built before `system` existed, or by
+    hand in a test, still normalizes."""
+    _write(tmp_path, "x.md", DOC)
+    conn = LocalFilesConnector()
+    result = conn.kbforge_fetch({"path": str(tmp_path)}, None)
+    for rec in result.records:
+        del rec.anchor_hint["system"]
+    [doc] = conn.kbforge_normalize(result.records)
+    assert doc.doc_id == "local_files:x.md"

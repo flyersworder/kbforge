@@ -11,6 +11,7 @@ from pathlib import Path
 import yaml
 
 from kbforge.canonical import content_hash
+from kbforge.connectors._system import system_problems
 from kbforge.grounding import is_qualified
 from kbforge.hookspecs import hookimpl
 from kbforge.models import (
@@ -22,6 +23,7 @@ from kbforge.models import (
     ResourceAnchor,
 )
 
+# The connector's name, and the `system` its documents get unless config sets one.
 _SYSTEM = "local_files"
 # Keys handled structurally, so they never leak into `structured` (hence facets):
 # title → the concept title; relations → cross-links; type is dropped here because
@@ -114,7 +116,7 @@ class LocalFilesConnector:
             problems.append(
                 f"config 'ignore_globs' must be a list of strings: {ignore!r}"
             )
-        return problems
+        return problems + system_problems(config)
 
     @hookimpl
     def kbforge_fetch(self, config: dict, cursor: Cursor | None) -> FetchResult:
@@ -136,6 +138,7 @@ class LocalFilesConnector:
             records.append(
                 RawRecord(
                     anchor_hint={
+                        "system": config.get("system", _SYSTEM),
                         "native_id": rel,
                         "url": None,
                         "retrieved_at": mtime.isoformat(),
@@ -162,16 +165,19 @@ class LocalFilesConnector:
             )
             front, body = _split_frontmatter(text)
             native_id = rec.anchor_hint["native_id"]
-            doc_id = f"{_SYSTEM}:{native_id}"
+            # From the record, never the config: normalize is pure and sees only
+            # records.
+            system = rec.anchor_hint.get("system", _SYSTEM)
+            doc_id = f"{system}:{native_id}"
             # `or []`, not a `.get` default: a bare `relations:` key is valid
             # YAML that parses to None, and `.get(k, [])` hands that straight to
             # the comprehension as a TypeError no CLI handler catches.
             relations = sorted(
-                f"{_SYSTEM}:{r}"
+                f"{system}:{r}"
                 for r in (front.get("relations") or [])
                 if isinstance(r, str)
             )
-            # No `_SYSTEM` prefix: §2.1 ids are qualified already. An entry with
+            # No `system` prefix: §2.1 ids are qualified already. An entry with
             # no system is dropped rather than guessed at — via the same
             # predicate the subject map is validated with, so the two
             # declaration sites cannot drift on what "qualified" means.
@@ -182,7 +188,7 @@ class LocalFilesConnector:
             )
             structured = {k: v for k, v in front.items() if k not in _RESERVED_KEYS}
             anchor = ResourceAnchor(
-                system=_SYSTEM,
+                system=system,
                 native_id=native_id,
                 url=rec.anchor_hint.get("url"),
                 retrieved_at=datetime.fromisoformat(rec.anchor_hint["retrieved_at"]),

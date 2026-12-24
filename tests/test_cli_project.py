@@ -20,9 +20,8 @@ from kbforge.synthesize import concept_path
 DOC = "---\ntype: application\ntitle: {title}\n---\n{title} does things.\n"
 
 HINT = (
-    "hint: a system belongs to one source. Fetch it from only one of them "
-    "(the owner releases it on its next run without it), or move one to a "
-    "project of its own."
+    "hint: a system belongs to one source. Give this one its own 'system' if its "
+    "connector takes one in 'config', or move it to a project of its own."
 )
 
 NOTE = (
@@ -1227,8 +1226,8 @@ def test_plan_lists_and_counts_each_document_once():
 
 
 class _SystemConnector:
-    """One document, `<system>:<name>` from the config: a source whose system
-    a config edit can change."""
+    """One document per configured system, `<system>:<name>`: a source whose
+    systems a config edit can change."""
 
     def kbforge_connector_info(self):
         from kbforge.models import ConnectorInfo
@@ -1241,9 +1240,13 @@ class _SystemConnector:
     def kbforge_fetch(self, config, cursor):
         from kbforge.models import Cursor, FetchResult, RawRecord
 
-        doc_id = f"{config['system']}:{config['name']}"
-        record = RawRecord(media_type="text/plain", payload=doc_id.encode())
-        return FetchResult(records=[record], cursor=Cursor(connector="sys"))
+        records = [
+            RawRecord(
+                media_type="text/plain", payload=f"{s}:{config['name']}-{s}".encode()
+            )
+            for s in config["systems"]
+        ]
+        return FetchResult(records=records, cursor=Cursor(connector="sys"))
 
     def kbforge_normalize(self, records):
         docs = []
@@ -1258,35 +1261,35 @@ class _SystemConnector:
 
 def test_plan_sees_an_earlier_source_release_a_system(at, monkeypatch, capsys):
     """run updates each source's record before the next source runs, so an
-    owner that stops fetching a system frees it for a later source in the same
-    invocation. plan must agree, not judge the later source by the stale
-    record."""
+    owner that stops fetching one of its systems frees it for a later source in
+    the same invocation. plan must agree, not judge the later source by the
+    stale record."""
     _registry_with(monkeypatch, _SystemConnector())
 
-    def write(a_system: str, a_name: str) -> Path:
+    def write(*a_systems: str) -> Path:
         return _project(
             at,
             {
                 "a": {
                     "connector": "sys",
-                    "config": {"system": a_system, "name": a_name},
+                    "config": {"systems": list(a_systems), "name": "a"},
                 },
-                "b": {"connector": "sys", "config": {"system": "x", "name": "b"}},
+                "b": {"connector": "sys", "config": {"systems": ["x"], "name": "b"}},
             },
         )
 
-    yml = write("x", "a")
+    yml = write("x", "y")
     assert main(["run", "--project", str(yml)]) == 1
     out = _lines(capsys)
     assert out[0].startswith("a  Published:")
     assert out[2].endswith("system 'x' is already owned by source 'a'")
 
-    write("y", "a2")  # a gives x up
+    write("y")  # a gives x up
     assert main(["plan", "--project", str(yml)]) == 0
     assert [line for line in _lines(capsys) if line.startswith("b")] == [
         "b  1 added, 0 modified, 0 removed, 0 drifted, 0 rebuilt → would "
         "propose 1 concept (validation runs at publish)",
-        "b    + x:b  added",
+        "b    + x:b-x  added",
     ]
 
     assert main(["run", "--project", str(yml)]) == 0
@@ -1296,3 +1299,196 @@ def test_plan_sees_an_earlier_source_release_a_system(at, monkeypatch, capsys):
         "a": ["y"],
         "b": ["x"],
     }
+
+
+def _local(path: str, **config) -> dict:
+    return {"connector": "local_files", "config": {"path": path, **config}}
+
+
+MOVED = (
+    "h    [source-system-changed] handbook: this source now fetches system "
+    "'handbook', but its earlier documents are recorded under 'local_files', "
+    "where nothing would update or remove them"
+)
+MOVED_HINT = (
+    "h  hint: put the old system back, or run `kbforge reset h` and then run "
+    "again to propose its documents under the new one."
+)
+
+
+REFUSED = ["h  Aborted: 1 validation failure(s):", MOVED, MOVED_HINT]
+
+
+def test_two_local_files_sources_with_their_own_systems_run_in_one_project(at, capsys):
+    _docs(at, "one", "a")
+    _docs(at, "two", "b")
+    _project(at, {"a": _local("./one"), "b": _local("./two", system="notes")})
+    assert main(["run"]) == 0
+    assert [line.split()[1] for line in _lines(capsys)] == ["Published:"] * 2
+    assert {n: e["systems"] for n, e in _entries(at).items()} == {
+        "a": ["local_files"],
+        "b": ["notes"],
+    }
+    assert main(["run"]) == 0
+    noop = "NoOp: no change detected; no MR opened."
+    assert _lines(capsys) == [f"a  {noop}", f"b  {noop}"]
+
+
+def test_changing_a_sources_system_is_refused_until_it_is_reset(at, capsys):
+    _docs(at, "docs", "a")
+    _project(at, {"h": _local("./docs")})
+    assert main(["run"]) == 0
+    before = _entries(at)
+    capsys.readouterr()
+
+    _project(at, {"h": _local("./docs", system="handbook")})
+    assert main(["plan"]) == 1
+    assert _lines(capsys) == REFUSED
+    # Refused every time, not only on the first run after the edit.
+    for _ in range(2):
+        assert main(["run"]) == 1
+        assert _lines(capsys) == [f"h  {NOTE}", *REFUSED]
+    assert _entries(at) == before
+
+    assert main(["reset", "h", "--yes"]) == 0
+    assert _lines(capsys) == ["h: removed 1 mirror document(s) and 1 state file(s)"]
+    assert main(["run"]) == 0
+    assert _entries(at)["h"]["systems"] == ["handbook"]
+    [slot] = (at / ".kbforge" / "mirror").glob("*.json")
+    assert json.loads(slot.read_text("utf-8"))["doc_id"] == "handbook:a.md"
+
+
+def test_an_empty_fetch_does_not_forget_that_the_system_changed(at, capsys):
+    """An empty fetch names no system, so it cannot be refused. Recording the
+    new config then would make the next run's move look like no change."""
+    docs = _docs(at, "docs", "a")
+    _project(at, {"h": _local("./docs")})
+    assert main(["run"]) == 0
+
+    _project(at, {"h": _local("./docs", system="handbook")})
+    (docs / "a.md").rename(at / "a.md")
+    assert main(["run"]) == 0
+    (at / "a.md").rename(docs / "a.md")
+    capsys.readouterr()
+    assert main(["run"]) == 1
+    assert MOVED in _lines(capsys)
+
+
+def test_an_unchanged_source_may_report_another_of_its_systems(at, monkeypatch, capsys):
+    """An incremental connector spanning systems fetches only those with news,
+    so without a config edit a different system is not a move."""
+    connector = _SystemConnector()
+    _registry_with(monkeypatch, connector)
+    fetch = connector.kbforge_fetch
+    config = {"systems": ["x", "y"], "name": "a"}
+    _project(at, {"a": {"connector": "sys", "config": config}})
+    for only in ("x", "y"):
+        monkeypatch.setattr(
+            connector,
+            "kbforge_fetch",
+            lambda c, cursor, only=only: fetch({**c, "systems": [only]}, cursor),
+        )
+        assert main(["run"]) == 0
+        assert _lines(capsys)[-1].startswith("a  Published:")
+
+
+def _sys(name: str, *systems: str) -> dict:
+    return {"connector": "sys", "config": {"systems": list(systems), "name": name}}
+
+
+def _owner_hint(name: str, owner: str) -> str:
+    return (
+        f"{name}  hint: source '{owner}' recorded that system before its config "
+        f"changed. If it has given the system up, run `kbforge reset {owner}`; "
+        "that frees it."
+    )
+
+
+def test_two_sources_swapping_systems_are_told_to_reset(at, monkeypatch, capsys):
+    """Each is blocked by the other's old record, which neither can rewrite, so
+    the usual advice (give this one its own system) leads nowhere."""
+    _registry_with(monkeypatch, _SystemConnector())
+    _project(at, {"a": _sys("a", "x"), "b": _sys("b", "y")})
+    assert main(["run"]) == 0
+    _project(at, {"a": _sys("a", "y"), "b": _sys("b", "x")})
+    for verb in ("plan", "run"):
+        capsys.readouterr()
+        assert main([verb]) == 1
+        out = _lines(capsys)
+        assert _owner_hint("a", "b") in out
+        assert _owner_hint("b", "a") in out
+
+    assert main(["reset", "a", "--yes"]) == 0
+    assert main(["reset", "b", "--yes"]) == 0
+    assert main(["run"]) == 0
+    assert {n: e["systems"] for n, e in _entries(at).items()} == {
+        "a": ["y"],
+        "b": ["x"],
+    }
+
+
+def test_an_unchanged_owner_is_not_offered_for_reset(at, capsys):
+    _docs(at, "one", "a")
+    _docs(at, "two", "b")
+    _project(at, {"a": _local("./one"), "b": _local("./two")})
+    assert main(["run"]) == 1
+    assert _lines(capsys)[-1] == f"b  {HINT}"
+
+
+def test_renaming_a_source_and_its_system_together_names_the_way_out(at, capsys):
+    _docs(at, "docs", "a")
+    _project(at, {"docs": _local("./docs")})
+    assert main(["run"]) == 0
+    _project(at, {"handbook": _local("./docs", system="handbook")})
+    for verb in ("plan", "run"):
+        capsys.readouterr()
+        assert main([verb]) == 1
+        assert _lines(capsys)[-1] == (
+            "handbook  hint: source 'docs', no longer in the project file, recorded "
+            "system 'local_files'. Run `kbforge reset docs` to forget its documents."
+        )
+    assert main(["reset", "docs", "--yes"]) == 0
+    assert main(["run"]) == 0
+
+
+def test_moving_to_another_connector_and_system_is_refused(at, monkeypatch, capsys):
+    """Same config, so same digest: only the connector's name says it changed."""
+    config = {"path": "./docs", "systems": ["x"], "name": "a"}
+    _registry_with(monkeypatch, _SystemConnector())
+    _docs(at, "docs", "a")
+    _project(at, {"h": {"connector": "local_files", "config": config}})
+    assert main(["run"]) == 0
+    capsys.readouterr()
+    _project(at, {"h": {"connector": "sys", "config": config}})
+    assert main(["run"]) == 1
+    assert any("[source-system-changed] x:" in line for line in _lines(capsys))
+
+
+def test_a_collision_between_current_sources_names_no_stale_one(at, capsys):
+    _docs(at, "old", "z")
+    _docs(at, "one", "a")
+    _docs(at, "two", "a")
+    _project(at, {"gone": _local("./old", system="archive")})
+    assert main(["run"]) == 0
+    _project(
+        at,
+        {"a": _local("./one", system="one"), "b": _local("./two", system="two")},
+    )
+    capsys.readouterr()
+    assert main(["run"]) == 1
+    out = _lines(capsys)
+    assert any("[bundle-path-collision]" in line for line in out)
+    assert not any("hint:" in line for line in out)
+
+
+def test_a_source_that_never_fetched_anything_records_its_new_config(at, capsys):
+    """No systems to protect, so nothing keeps the old config on record and the
+    config-changed note prints once, not on every run."""
+    (at / "docs").mkdir()
+    _project(at, {"h": _local("./docs")})
+    assert main(["run"]) == 0
+    _project(at, {"h": _local("./docs", system="handbook")})
+    assert main(["run"]) == 0
+    assert f"h  {NOTE}" in _lines(capsys)
+    assert main(["run"]) == 0
+    assert f"h  {NOTE}" not in _lines(capsys)

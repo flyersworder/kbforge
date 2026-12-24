@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-24
+
+### Added
+
+- `local_files` and `git_commits` take an optional `system`, so one project can
+  hold two folders or two repositories (#57). It becomes the `doc_id` prefix and
+  the `sync/<system>` branch, under the rule `kbforge-sql` and `kbforge-mcp`
+  already apply. Unset, nothing changes: existing state is a no-op.
+
+### Changed
+
+- Changing the `system` of a source that has already run now aborts with
+  `[source-system-changed]`, for every connector. It used to strand the documents
+  recorded under the old system, or abort with a `bundle-path-collision` that did
+  not say why. Run `kbforge reset SOURCE`, then `kbforge run`. This includes
+  handing a system from one source to another: reset the old owner first.
+- The `[source-ownership]` hint points at `system`, and names the owner to reset
+  when its config changed since it recorded the system. A `bundle-path-collision`
+  with a source no longer in the project file names that source to reset.
+- The unkeyed `cursor-<connector>.json` from before 0.8.0 is no longer read. An
+  upgrade from that far back does one full fetch.
+
+### Fixed
+
+- Mirror slots, cursors and chunk records are replaced whole, so a crash can no
+  longer leave a torn one that every later run fails to parse (#29).
+- `kbforge reset` could leave a cursor that made the next run skip the documents
+  it had just forgotten: a pre-0.8.0 one, or one from an earlier config the
+  source later returned to.
+
 ## [0.16.0] - 2026-12-05
 
 ### Changed
@@ -935,7 +965,8 @@ production protocol.
   --set KEY=VALUE ...` resolves the connector from the registry and takes YAML-typed
   config, with no per-connector knowledge in the CLI.
 
-[Unreleased]: https://github.com/flyersworder/kbforge/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/flyersworder/kbforge/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/flyersworder/kbforge/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/flyersworder/kbforge/compare/v0.15.1...v0.16.0
 [0.15.1]: https://github.com/flyersworder/kbforge/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/flyersworder/kbforge/compare/v0.14.1...v0.15.0

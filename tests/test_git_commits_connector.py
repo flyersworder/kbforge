@@ -180,3 +180,23 @@ def test_pipeline_incremental_over_git_repo(tmp_path: Path):
         publish_config=pub,
     )
     assert isinstance(r3, NoOp)  # nothing new → no MR
+
+
+def test_a_configured_system_names_every_identity(tmp_path: Path):
+    repo = _repo(tmp_path)
+    _commit(repo, "1", "add feature X")
+    conn = GitCommitsConnector()
+    cfg = {"repo": str(repo), "system": "api_repo"}
+    assert conn.kbforge_validate_config(cfg) == []
+    result = conn.kbforge_fetch(cfg, None)
+    [doc] = conn.kbforge_normalize(result.records)
+    assert doc.doc_id == f"api_repo:{_git(repo, 'rev-parse', 'HEAD')}"
+    assert doc.anchor.system == "api_repo"
+    assert result.cursor.connector == "git_commits"
+
+
+def test_an_unfit_system_is_rejected(tmp_path: Path):
+    [problem] = GitCommitsConnector().kbforge_validate_config(
+        {"repo": str(_repo(tmp_path)), "system": "a:b"}
+    )
+    assert problem.startswith("config 'system' must be a short identifier")

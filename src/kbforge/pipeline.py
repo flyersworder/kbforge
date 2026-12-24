@@ -11,6 +11,7 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Protocol, cast
 
+from kbforge.atomic import write_text_atomic
 from kbforge.canonical import assert_fetch_contract, assert_stability
 from kbforge.chunking import (
     ChunkingConfig,
@@ -177,21 +178,14 @@ def _chunk_slot(state_dir: Path, connector: str, config: dict) -> Path:
 
 
 def _load_cursor(state_dir: Path, connector: str, config: dict) -> Cursor | None:
+    # Never the unkeyed `cursor-<connector>.json` kbforge wrote before 0.8.0:
+    # nothing says which source it was for, and a watermark outliving its mirror
+    # documents (after `reset`) skips them for good. Without it an upgrade from
+    # that far back costs one full fetch, which the diff turns into a no-op.
     slot = _cursor_slot(state_dir, connector, config)
-    if slot.exists():
-        return Cursor.model_validate_json(slot.read_text("utf-8"))
-    # One-time read-through for a slot written before instance keying, so an
-    # upgrade does not force a full re-fetch. Its `systems` is dropped: that is
-    # the field siblings could have clobbered, and an empty one only costs the
-    # first run's drift scan, whereas a wrong one publishes on another system's
-    # branch. The payload is kept as-is — sharing it is exactly what this run
-    # would have done before the upgrade, and it stops after this run.
-    legacy = state_dir / f"cursor-{connector}.json"
-    if not legacy.exists():
+    if not slot.exists():
         return None
-    return Cursor.model_validate_json(legacy.read_text("utf-8")).model_copy(
-        update={"systems": []}
-    )
+    return Cursor.model_validate_json(slot.read_text("utf-8"))
 
 
 def _save_cursor(
@@ -199,10 +193,9 @@ def _save_cursor(
 ) -> None:
     """`systems` is stamped here rather than trusted from the connector: every
     connector builds a fresh Cursor in fetch, so whatever it set would be lost."""
-    state_dir.mkdir(parents=True, exist_ok=True)
     slot = _cursor_slot(state_dir, cursor.connector, config)
     stamped = cursor.model_copy(update={"systems": sorted(systems)})
-    slot.write_text(stamped.model_dump_json(), "utf-8")
+    write_text_atomic(slot, stamped.model_dump_json())
 
 
 def _drift_candidates(
@@ -314,6 +307,7 @@ def run(
     links_config: LinksConfig | None = None,
     foreign_systems: frozenset[str] = frozenset(),
     owners: Mapping[str, str] | None = None,
+    previous_systems: frozenset[str] = frozenset(),
 ) -> NoOp | Aborted | Published | Waiting:
     synthesizer = synthesizer or StubSynthesizer()
     outcome = _run(
@@ -329,6 +323,7 @@ def run(
         links_config=links_config,
         foreign_systems=foreign_systems,
         owners=owners,
+        previous_systems=previous_systems,
         grounds=getattr(synthesizer, "grounds", False),
         until_synthesis=False,
         check_open_requests=True,
@@ -351,6 +346,7 @@ def plan(
     links_config: LinksConfig | None = None,
     foreign_systems: frozenset[str] = frozenset(),
     owners: Mapping[str, str] | None = None,
+    previous_systems: frozenset[str] = frozenset(),
     check_open_requests: bool = True,
 ) -> NoOp | Aborted | Waiting | Planned:
     """What `run()` would do now: `run()`'s own body, stopped before synthesis
@@ -372,6 +368,7 @@ def plan(
         links_config=links_config,
         foreign_systems=foreign_systems,
         owners=owners,
+        previous_systems=previous_systems,
         grounds=grounds,
         until_synthesis=True,
         check_open_requests=check_open_requests,
@@ -394,6 +391,7 @@ def _run(
     links_config: LinksConfig | None,
     foreign_systems: frozenset[str],
     owners: Mapping[str, str] | None,
+    previous_systems: frozenset[str],
     grounds: bool,
     until_synthesis: bool,
     check_open_requests: bool,
@@ -460,6 +458,34 @@ def _run(
     ]
     if ownership:
         return Aborted(failures=ownership)
+
+    # A source whose config edit moved it to another system. Absence never
+    # implies deletion (§4.2), so nothing would ever update or remove what it
+    # published under the old one. Only a complete move counts: `previous_systems`
+    # is set only after a config change, which starts a full fetch, and one that
+    # still reports any old system has not left it.
+    if (
+        previous_systems
+        and reported_systems
+        and not (previous_systems & reported_systems)
+    ):
+        now, before = (
+            ", ".join(f"'{s}'" for s in sorted(systems))
+            for systems in (reported_systems, previous_systems)
+        )
+        return Aborted(
+            failures=[
+                Failure(
+                    law="source-system-changed",
+                    concept_path=min(reported_systems),
+                    message=(
+                        f"this source now fetches system {now}, but its earlier "
+                        f"documents are recorded under {before}, where nothing "
+                        "would update or remove them"
+                    ),
+                )
+            ]
+        )
 
     grounding_cfg = grounding_config or GroundingConfig()
     # Expanded once: symmetric reverses are what let B's run find A's entry.
