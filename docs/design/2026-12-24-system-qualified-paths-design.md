@@ -190,13 +190,40 @@ A project in the middle of a chunked import does the same, and its remaining
 chunks arrive at the new paths. Id prefixes added as a workaround can stay.
 Removing one changes the document's id, which is a new concept.
 
-**Changing a source's `system` later behaves differently.** Today a document
-keeps its path, so after `reset` the new system overwrites the old file. With the
-system in the path, the old concepts stay in `concepts/<old system>/`, all of
-them. They are at least in one folder that nothing else uses, so the
-`[source-system-changed]` hint gains a last step: delete that folder from the
-bundle repository. kbforge does not propose the deletion itself, because after a
-reset it no longer knows those documents, and absence never implies deletion.
+### 6.1 Changing a source's `system` later
+
+Today a document keeps its path, so after `reset` the new system overwrites the
+old file. With the system in the path, every old concept would stay behind in
+`concepts/<old system>/` beside its new copy. So the next run removes them:
+
+1. `run` refuses the change with `[source-system-changed]`, as today.
+2. `kbforge reset SOURCE` forgets the old documents, as today, and first writes
+   their doc_ids and systems to a *retired* record under the source's name.
+3. The next `run` proposes the documents under the new system. If its fetch
+   reports none of the retired systems, the retired concepts' paths join
+   `files_removed` in the same review request, and the review note says why.
+
+- **Only a complete move removes anything**, by the rule `[source-system-changed]`
+  already uses. A fetch that still reports a retired system means the reset was
+  an ordinary one, so the record is dropped. An empty fetch settles nothing and
+  keeps it.
+- **A doc_id back in the mirror is never removed:** another source has taken the
+  system over. If that source publishes later instead, the two requests touch the
+  same file and git reports a conflict rather than losing either (tried).
+- **Under chunked review** the removals go with the last chunk, so no concept
+  disappears before its replacement has been proposed.
+- **The record is dropped after a successful publish**, and `plan` lists the
+  removals without consuming it. Retired documents count in the §5 check.
+
+This does not weaken "absence never implies deletion". The list is what kbforge
+recorded as published for this source, the trigger is a person changing the
+config and running `reset`, and a person merges the result. It also replaces the
+advice to run once more under the old system first: a deletion still pending
+there is in the list.
+
+Still by hand: a source dropped from the project, or renamed together with its
+system, has no later run under its name to carry the removals. `reset` prints the
+folder to delete.
 
 ## 7. Left out: forwarding pages
 
@@ -220,6 +247,10 @@ records every old path.
 - The check: old file on the target branch; old file only on an open request's
   branch; both copies; no hook; a listing too large; a dry run first and then a
   forge; a reverted migration; a no-op run asks nothing; `plan` and `run` agree.
+- A changed `system`: one request adds the new concepts and removes exactly the old
+  ones; an ordinary reset removes nothing; an empty fetch keeps the record; a
+  system another source took over is left alone; chunked, only the last chunk
+  removes; a failed publish keeps the record.
 - After migrating, a run with an `llm` source is a `NoOp` with no model call.
 - **Live, on the GitHub and GitLab scratch repositories:** publish with 0.17.0
   and merge, upgrade, see the refusal, migrate, merge, run again.
@@ -228,7 +259,8 @@ records every old path.
 
 Module names, how the hook shares the tree listing, and exact wording. Docs to
 update: `architecture.md` §5.4, §7.1, §7.4 and §7.5 (its "Changing a system"
-paragraph changes meaning, §6 above), `CLAUDE.md`'s one-path-one-owner rule, the
+paragraph changes meaning, §6.1 above), `CLAUDE.md`'s one-path-one-owner and
+explicit-deletion rules, the
 README's notes on colliding paths and on changing a `system`, the kbforge-sql
 README's note on id prefixes, and the kbforge-mcp comment that quotes the old
 layout. No companion needs a release.
