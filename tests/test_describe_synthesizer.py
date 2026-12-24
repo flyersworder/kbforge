@@ -14,6 +14,7 @@ from kbforge.llm_synthesizer import (  # noqa: E402
     DescribeConfig,
     DescribeSynthesizer,
     SynthesisError,
+    _describe_instructions,
 )
 from kbforge.models import (  # noqa: E402
     CanonicalDocument,
@@ -81,7 +82,7 @@ def test_description_actor_and_tag_union():
     change = _run(_synth([GOOD], []), _doc(structured={"tags": ["roadmap"]}))
     front = _front(change.files[PATH])
     assert front["description"] == GOOD["description"]
-    assert front["generated"]["by"] == "kbforge/deepseek-v4-flash"
+    assert front["generated"]["by"] == "kbforge/deepseek-v4.1-flash-1214"
     # source ∪ keyword (sic, 800v) ∪ model (gan)
     assert front["tags"] == ["800v", "gan", "roadmap", "sic"]
     assert change.described[PATH].tags == ["gan"]  # model tags only
@@ -225,3 +226,9 @@ def test_a_bad_phrase_list_is_still_reported():
     assert "tags_vocabulary['sic'] must be a list of non-blank phrases" in problems
     problems = _problems(tags_vocabulary={"sic": "SiC"})
     assert "tags_vocabulary['sic'] must be a list of non-blank phrases" in problems
+
+
+def test_the_model_is_asked_for_less_than_the_cap():
+    """Asked for the cap itself, it lands just over it on every retry."""
+    text = _describe_instructions(DescribeConfig(description_max_chars=90))
+    assert "under 60 characters" in text

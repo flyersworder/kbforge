@@ -21,7 +21,7 @@ SPEC_EXAMPLE = """\
 state_dir: .kbforge
 synthesizer:
   name: llm
-  model: deepseek/deepseek-v4-flash
+  model: deepseek/deepseek-v4.1-flash-1214
   instructions: |
     Write for application managers.
 publisher:
@@ -44,7 +44,7 @@ sources:
   handbook:
     connector: local_files
     config: { path: ./handbook }
-    synthesizer: { name: describe, model: deepseek/deepseek-v4-flash }
+    synthesizer: { name: describe, model: deepseek/deepseek-v4.1-flash-1214 }
 """
 
 
@@ -65,7 +65,9 @@ def test_loads_the_spec_example(tmp_path):
     chunking = p.sources["docs"].chunking
     assert override is not None and chunking is not None
     assert override.name == "describe"
-    assert (p.synthesizer.model_extra or {})["model"] == "deepseek/deepseek-v4-flash"
+    assert (p.synthesizer.model_extra or {})[
+        "model"
+    ] == "deepseek/deepseek-v4.1-flash-1214"
     assert chunking.max_concepts == 40
     assert p.publisher.name == "github"
 
@@ -156,13 +158,16 @@ def test_synthesizer_grounds_needs_no_llm_extra(monkeypatch):
     assert synthesizer_grounds("llm") is True
     assert synthesizer_grounds("stub") is False
     assert synthesizer_grounds("describe") is False
+    assert synthesizer_grounds("topic") is True
 
 
 def test_grounds_table_matches_the_classes():
     from kbforge.llm_synthesizer import DescribeSynthesizer, LLMSynthesizer
+    from kbforge.topic_synthesizer import TopicSynthesizer
 
     assert synthesizer_grounds("llm") == LLMSynthesizer.grounds
     assert synthesizer_grounds("describe") == DescribeSynthesizer.grounds
+    assert synthesizer_grounds("topic") == TopicSynthesizer.grounds
 
 
 def test_build_synthesizer_stub_is_none(tmp_path):

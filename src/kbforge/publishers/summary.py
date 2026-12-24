@@ -22,6 +22,16 @@ _CLAIMS = ("claims_added", "claims_modified", "claims_removed")
 _NOTES = ("conflicts_flagged", "gaps_flagged", "grounding_notes")
 
 
+_MAX_BODY = 60_000
+"""GitHub refuses a body over 65,536 characters. A refused publish commits
+nothing, so the next run would build the same body and be refused again."""
+_CUT = "more, not shown, for length"
+_CUT_ORDER = (
+    *("grounding_notes", "gaps_flagged", "conflicts_flagged"),
+    *("claims_added", "claims_modified", "claims_removed"),
+)
+
+
 def summary_md(summary: ChangeSummary) -> str:
     # Residual gap, deliberately not papered over here: "Removed" renders the
     # changeset's view, but an adapter intersects removals with what is actually
@@ -31,14 +41,34 @@ def summary_md(summary: ChangeSummary) -> str:
     # describes the run's intent, not the resulting diff; closing the gap would
     # mean the summary could not be rendered until after the commit, and every
     # publisher would need the adapter's filtered set handed back to it.
+    shown = _that_fit(summary)
     lines = ["# Proposed change", ""]
     for label, field in _SECTIONS:
-        items = getattr(summary, field)
-        if items:
-            lines.append(f"## {label}")
-            lines += [f"- {i}" for i in items]
-            lines.append("")
+        if shown[field]:
+            lines += [f"## {label}", *(f"- {i}" for i in shown[field]), ""]
     return "\n".join(lines).rstrip() + "\n"
+
+
+def _that_fit(summary: ChangeSummary) -> dict[str, list[str]]:
+    """Each section, cut where the body would be too long: notes before gaps before
+    claims, and the longest first. What asks the reviewer to merge something goes
+    last."""
+    shown = {field: list(getattr(summary, field)) for field in _CUT_ORDER}
+    room = _MAX_BODY - 300 - sum(len(i) + 3 for v in shown.values() for i in v)
+    for field in _CUT_ORDER:
+        items = shown[field]
+        dropped: set[int] = set()
+        for n in sorted(
+            range(len(items)), key=lambda n: ("merge" in items[n], -len(items[n]))
+        ):
+            if room >= 0:
+                break
+            dropped.add(n)
+            room += len(items[n]) + 3
+        if dropped or _CUT in items:
+            kept = [i for n, i in enumerate(items) if n not in dropped and i != _CUT]
+            shown[field] = [*kept, _CUT]
+    return shown
 
 
 def parse_summary_md(text: str) -> ChangeSummary:
@@ -104,4 +134,7 @@ def merge_summaries(
             if (path := _note_path(n)) is not None and path not in touched
         ]
         setattr(merged, field, list(dict.fromkeys(kept + getattr(new, field))))
+    for field in (*_CLAIMS, *_NOTES):
+        if _CUT in getattr(prior, field) and _CUT not in getattr(merged, field):
+            getattr(merged, field).append(_CUT)
     return merged

@@ -184,7 +184,7 @@ def test_list_shows_every_synthesizer_run_accepts(capsys):
     out = capsys.readouterr().out
     listed = out.split("synthesizers:\n", 1)[1].split("publishers:", 1)[0]
     names = [line.split("\t", 1)[0].strip() for line in listed.splitlines()]
-    assert names == ["stub", "llm", "describe"], listed
+    assert names == ["stub", "llm", "describe", "topic"], listed
 
 
 def test_run_stub_synthesizer_default(tmp_path: Path, capsys):
@@ -240,7 +240,7 @@ def test_run_llm_synthesizer_offline(tmp_path: Path, capsys, monkeypatch):
             "--synthesizer",
             "llm",
             "--llm-set",
-            "model=deepseek/deepseek-v4-flash",
+            "model=deepseek/deepseek-v4.1-flash-1214",
             *_plumbing(tmp_path),
         ]
     )
@@ -289,7 +289,7 @@ def test_run_llm_synthesizer_missing_extra_is_clean_cli_error(
     assert "install kbforge[llm]" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("synthesizer", ["llm", "describe"])
+@pytest.mark.parametrize("synthesizer", ["llm", "describe", "topic"])
 def test_instructions_that_yaml_reads_as_a_mapping_exit_2(
     tmp_path: Path, capsys, monkeypatch, synthesizer
 ):

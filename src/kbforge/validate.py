@@ -15,9 +15,10 @@ from datetime import datetime
 import yaml
 
 from kbforge.canonical import is_blank as _blank
+from kbforge.citations import definition_target, footnotes, systems
 from kbforge.models import ConceptFrontmatter, ProposedChange, resource_key
-from kbforge.related import section_targets
-from kbforge.synthesize import OKF_RESERVED
+from kbforge.related import body_of, section_targets
+from kbforge.synthesize import OKF_RESERVED, concept_path, label
 
 _SCALAR = (str, int, float, bool)
 
@@ -531,12 +532,53 @@ def _check_related_section(
     return failures
 
 
+def _check_citations(proposal: ProposedChange) -> list[Failure]:
+    """Bind a page's footnotes to its `sources` (OKF §5.1: a label is a source's
+    `id`). Three carriers of one fact: the references in the prose, the
+    definitions a reader follows, and the frontmatter a consumer joins on.
+
+    Only for the paths a synthesizer lists in `cited`. A verbatim body may hold
+    footnotes of its own, which mean whatever its author meant."""
+    failures: list[Failure] = []
+    for path, doc_ids in proposal.cited.items():
+        if path not in proposal.files:
+            continue
+
+        def fail(message: str, path: str = path) -> None:
+            failures.append(Failure(path, "okf-citations", message))
+
+        content = proposal.files[path]
+        labels = {label(i) for i in doc_ids}
+        refs, lines = footnotes(body_of(content), systems(doc_ids))
+        entries = _parse_frontmatter(content).get("sources")
+        ids = [e.get("id") for e in (entries or [])[1:] if isinstance(e, dict)]
+        for ref in sorted(refs - labels):
+            fail(f"the body cites {ref!r}, which is not one of its documents")
+        for ref in sorted(labels - refs):
+            fail(f"{ref!r} is listed as cited, but nothing in the body cites it")
+        if sorted(map(str, ids)) != sorted(labels):
+            odd = sorted({str(i) for i in ids} ^ labels)
+            fail(
+                f"'sources' and the footnotes disagree about {odd}; a consumer "
+                "joins a footnote to its source by that id (OKF §5.1)"
+            )
+        expected = [(label(i), concept_path(i)) for i in doc_ids]
+        if [definition_target(line) for line in lines] != expected:
+            fail(
+                "the footnote definitions are not the ones kbforge renders for "
+                "the cited documents"
+            )
+    return failures
+
+
 def run_validators(
     proposal: ProposedChange,
     existing_paths: frozenset[str] = frozenset(),
 ) -> list[Failure]:
     """The full validate stage (§7): strict-OKF checks over the rendered `files`
     plus the four §4.4 agent-facing laws over the `concepts` projection."""
-    return _check_strict_okf(proposal) + run_artifact_validators(
-        proposal, existing_paths
+    return (
+        _check_strict_okf(proposal)
+        + _check_citations(proposal)
+        + run_artifact_validators(proposal, existing_paths)
     )

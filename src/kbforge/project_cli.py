@@ -28,6 +28,7 @@ from kbforge.assembly import (
     check_publisher,
     connectors_of,
     execute,
+    llm_config_class,
     load_grounding_value,
     load_links_value,
     publishers_of,
@@ -116,13 +117,11 @@ def _publish_config(project: Project, component: Component) -> dict[str, Any]:
 
 
 def _check_synthesizer_shape(name: str, settings: dict) -> list[str]:
-    """`LLMConfig`/`DescribeConfig` accept these settings — the shape only:
-    no `validate_env()`, no model import (what `plan` may check)."""
-    if name not in ("llm", "describe"):
+    """The settings fit the synthesizer's config — the shape only: no
+    `validate_env()`, no model import (what `plan` may check)."""
+    config_cls = llm_config_class(name)
+    if config_cls is None:
         return []
-    from kbforge.llm_synthesizer import DescribeConfig, LLMConfig
-
-    config_cls = DescribeConfig if name == "describe" else LLMConfig
     try:
         config_cls(**settings)
     except (ValueError, TypeError) as exc:
@@ -647,7 +646,7 @@ def _run_sources(project: Project, names: list[str]) -> int:
     ):
         print(
             "grounding rules are validated but inactive: no selected source's "
-            "synthesizer grounds; use synthesizer llm"
+            "synthesizer grounds; use synthesizer llm or topic"
         )
 
     width = max(len(s.name) for s in sources)
@@ -1021,7 +1020,7 @@ publisher: {{ name: dry-run }}
 # To write with a model (set OPENROUTER_API_KEY, or add `api_base:` for a gateway):
 # synthesizer:
 #   name: llm
-#   model: deepseek/deepseek-v4-flash
+#   model: deepseek/deepseek-v4.1-flash-1214
 
 # To open review requests on GitHub (kbforge never merges them):
 # publisher:

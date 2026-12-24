@@ -151,19 +151,19 @@ def test_open_review_makes_the_hash_equijoin_lie(tmp_path: Path):
         str(default),
     )
     bundle = clone / base_path
-    assert (bundle / "concepts/orders/overview.md").is_file(), (
+    assert (bundle / "concepts/local_files/orders/overview.md").is_file(), (
         f"cloned bundle has no orders concept under {base_path}"
     )
-    assert "team-c" not in (bundle / "concepts/orders/overview.md").read_text(
-        "utf-8"
-    ), (
+    assert "team-c" not in (
+        bundle / "concepts/local_files/orders/overview.md"
+    ).read_text("utf-8"), (
         "the default branch already carries the edit; the review must stay open "
         "for this test to observe anything"
     )
 
     con = load(bundle, mirror=mirror)
-    orders = "concepts/orders/overview.md"
-    billing = "concepts/billing/overview.md"
+    orders = "concepts/local_files/orders/overview.md"
+    billing = "concepts/local_files/billing/overview.md"
 
     # The failure mode the README warns about, demonstrated rather than asserted.
     matched = {

@@ -14,6 +14,7 @@ from pathlib import Path
 
 from kbforge.chunking import ChunkRecordError, read_record
 from kbforge.described import delete_described
+from kbforge.extracts import delete_extracts
 from kbforge.grounding import delete_first_seen, delete_sidecar
 from kbforge.links import delete_links
 from kbforge.mirror import commit, load_all
@@ -112,6 +113,7 @@ def apply_reset(mirror: Path, rp: ResetPlan) -> None:
         delete_sidecar(mirror, doc_id)
         delete_first_seen(mirror, doc_id)
         delete_described(mirror, doc_id)
+        delete_extracts(mirror, doc_id)
         delete_links(mirror, doc_id)
     for path in rp.state_files:
         path.unlink(missing_ok=True)

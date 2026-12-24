@@ -40,7 +40,7 @@ def test_live_deepseek_produces_conformant_concept():
         title="Checkout",
         text="The checkout service accepts a cart and returns an order.",
     )
-    synth = LLMSynthesizer(LLMConfig())  # default deepseek/deepseek-v4-flash
+    synth = LLMSynthesizer(LLMConfig())  # default deepseek/deepseek-v4.1-flash-1214
     proposal = synth.synthesize([doc], ChangeSet(added=[doc.doc_id]))
     path = concept_path(doc.doc_id)
     assert proposal.files[path].strip()
@@ -48,7 +48,7 @@ def test_live_deepseek_produces_conformant_concept():
     # The gate checks `generated.by` is non-blank, never its OKF §7 shape, so a
     # malformed actor passes run_validators. Assert it here, where the config is
     # the real one and the model id is provider-qualified.
-    assert proposal.concepts[path].generated_by == "kbforge/deepseek-v4-flash"
+    assert proposal.concepts[path].generated_by == "kbforge/deepseek-v4.1-flash-1214"
 
 
 def _live_doc(system: str, native_id: str, title: str, text: str):
@@ -146,6 +146,6 @@ def test_live_grounding_cites_both_systems_through_a_shared_mirror(tmp_path):
         "confluence:apps/checkout.md",
         "servicenow:SVC0042",
     ]
-    assert front["generated"]["by"] == "kbforge/deepseek-v4-flash"
+    assert front["generated"]["by"] == "kbforge/deepseek-v4.1-flash-1214"
     # The body must be informed by the grounding document, not merely cite it.
     assert "60" in rendered or "timeout" in rendered.lower(), rendered

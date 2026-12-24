@@ -82,7 +82,7 @@ printed and nothing runs), 3 if another run holds the lock, and 0 otherwise.
 # kbforge.yaml: one knowledge base
 synthesizer:                        # default: stub (no model)
   name: llm
-  model: deepseek/deepseek-v4-flash
+  model: deepseek/deepseek-v4.1-flash-1214
   instructions: |
     Write for application managers. Prefer the product's own terms.
 
@@ -108,7 +108,7 @@ sources:                            # run in this order
     connector: local_files
     config: { path: ./handbook, system: handbook }
     chunking: { max_concepts: 40 }
-    synthesizer: { name: describe, model: deepseek/deepseek-v4-flash }
+    synthesizer: { name: describe, model: deepseek/deepseek-v4.1-flash-1214 }
 ```
 
 - **Paths are relative to the file.** State lives under `state_dir` (default
@@ -149,6 +149,49 @@ sources:                            # run in this order
 body; editing its `instructions` alone re-synthesizes nothing. `describe` keeps
 the body byte-for-byte and has the model write only `description` and `tags`
 (optionally from a `tags_vocabulary`), cached per document.
+
+### Topic pages
+
+A topic page answers one question from many documents and cites them claim by
+claim, so an agent reads one page instead of a deck and six reports. Write a brief
+per topic:
+
+```markdown
+---
+title: SiC MOSFET prices
+phrases: [SiC MOSFET, silicon carbide]
+---
+Where are prices now, where are they heading, and how do they compare with IGBT?
+```
+
+```yaml
+sources:
+  reports:                          # first, so topics see this run's reports
+    connector: local_files
+    config: { path: ./reports, system: reports }
+  topics:
+    connector: local_files
+    config: { path: ./topics, system: topics }
+    synthesizer: { name: topic, model: deepseek/deepseek-v4.1-flash-1214 }
+
+grounding:
+  rules:
+    - for: { system: topics }
+      from: { system: reports }
+      match: ["{phrases}"]          # any phrase in the brief's own list
+      newest: 12
+```
+
+- **Phrases decide what is read.** A report that uses other words is missed, so
+  list the synonyms. The review request names the documents that matched.
+- **Long documents are read in full**, and a page updates when a matching
+  document is added or changes. Only the new one is read again.
+- **Every paragraph, list item and table cites a source**, or the run fails and
+  publishes nothing. That a source supports the claim is for the reviewer to
+  check: each citation links to it.
+- **What no document answers** is listed under "Not covered".
+- **Merge the reports' request before the topics' one**, or the citations dangle
+  until you do.
 
 ## Upgrading to 0.18
 
@@ -320,7 +363,7 @@ kbforge run --connector local_files --set path=./docs \
   --mirror .kbforge/mirror --out .kbforge/out --state .kbforge/state
 
 kbforge run --connector git_commits --set repo=. \
-  --synthesizer llm --llm-set model=deepseek/deepseek-v4-flash \
+  --synthesizer llm --llm-set model=deepseek/deepseek-v4.1-flash-1214 \
   --llm-set 'instructions="Write for application managers."' \
   --publisher github --publish-set repo=acme/knowledge-base \
   --mirror .kbforge/mirror --out .kbforge/out --state .kbforge/state

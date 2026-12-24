@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-24
+
+### Added
+
+- **Topic pages** (#44): `synthesizer: { name: topic }` writes one page per brief
+  from every document its grounding rule matches, with a footnote citation on
+  each claim (README, "Topic pages"). Documents too long for the prompt are read
+  to the end instead of cut, and what was read is cached.
+- The `llm` extra now also installs `markdown-it-py` and `mdit-py-plugins`.
+- New core law `okf-citations`: a topic page's footnotes, its definitions and its
+  `sources` must agree.
+
+### Changed
+
+- **A grounding rule's `{field}` accepts a list**, one phrase per entry. A list
+  field used to drop the phrase, so a rule that named one matched nothing by it;
+  after upgrading it can match, and rebuild the concepts it now grounds. Two list
+  fields in one phrase still drop it.
+- **The default model is `deepseek/deepseek-v4.1-flash-1214`** (was
+  `deepseek/deepseek-v4-flash`) and `max_tokens` defaults to 8192 (was 4096), which
+  the new model needs for long concepts. Published concepts are rewritten only when
+  their source changes. Set `model:` to keep the old one.
+- `describe` asks for a shorter sentence than `description_max_chars` allows, so a
+  model that overshoots a little no longer fails the run.
+- A review request names all documents one rule and phrase matched on one line, and
+  is cut to 60,000 characters, notes first, saying so: GitHub refuses a longer body,
+  and the next run then failed the same way.
+
+### Fixed
+
+- With a recent pydantic-ai, a failed model answer was reported without what was
+  wrong with it.
+- A definition or `## Related` link to an id holding a non-ASCII space (`U+3000`,
+  `U+00A0`) was cut short.
+
 ## [0.18.0] - 2026-12-24
 
 **Breaking: every bundle path changes, and a published bundle has to be moved
@@ -999,7 +1034,8 @@ production protocol.
   --set KEY=VALUE ...` resolves the connector from the registry and takes YAML-typed
   config, with no per-connector knowledge in the CLI.
 
-[Unreleased]: https://github.com/flyersworder/kbforge/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/flyersworder/kbforge/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/flyersworder/kbforge/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/flyersworder/kbforge/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/flyersworder/kbforge/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/flyersworder/kbforge/compare/v0.15.1...v0.16.0

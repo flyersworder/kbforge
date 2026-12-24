@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import re
 from datetime import UTC, date, datetime
+from itertools import product
 from pathlib import Path
 
 import yaml
@@ -101,35 +102,40 @@ def template_fields(template: str) -> list[str] | None:
     return _FIELD.findall(template)
 
 
-def _field(owner: CanonicalDocument, name: str) -> str | None:
+def _values(owner: CanonicalDocument, name: str) -> list[str]:
     if name == "title":
         value: object = owner.title
     elif name == "native_id":
         value = owner.anchor.native_id
     else:
         value = owner.structured.get(name)
-    if value is None or isinstance(value, (list, dict)):
-        return None
-    text = str(value).strip()
-    return text or None
+    entries = value if isinstance(value, list) else [value]
+    texts = [
+        str(v).strip()
+        for v in entries
+        if v is not None and not isinstance(v, (list, dict))
+    ]
+    return [t for t in texts if t]
 
 
-def fill(template: str, owner: CanonicalDocument) -> str | None:
-    """A match phrase with its `{fields}` filled from `owner`, or None when any
-    field is missing or blank. Matching an empty field would match everything,
-    so such a phrase is dropped for this owner only."""
-    missing = False
-
-    def sub(m: re.Match[str]) -> str:
-        nonlocal missing
-        value = _field(owner, m.group(1))
-        if value is None:
-            missing = True
-            return ""
-        return value
-
-    out = _FIELD.sub(sub, template)
-    return None if missing or not out.strip() else out
+def fills(template: str, owner: CanonicalDocument) -> list[str]:
+    """The match phrases a template gives for `owner`: one, or one per entry when
+    a `{field}` holds a list, so a topic brief can carry its own phrases. None at
+    all when a field is missing or blank: matching an empty field would match
+    everything, so the template is dropped for this owner only. The same when two
+    of its fields hold several values: every combination would be a phrase, and
+    each is searched for in every document."""
+    values = {n: _values(owner, n) for n in _FIELD.findall(template)}
+    if sum(len(v) > 1 for v in values.values()) > 1:
+        return []
+    phrases = [
+        _FIELD.sub(lambda m, c=combination: c[m.group(1)], template)
+        for combination in (
+            dict(zip(values, chosen, strict=True))
+            for chosen in product(*values.values())
+        )
+    ]
+    return list(dict.fromkeys(p for p in phrases if p.strip()))
 
 
 def _applies(rule: GroundingRule, owner: CanonicalDocument) -> bool:
@@ -189,7 +195,7 @@ def rule_matches(
     for i, rule in enumerate(cfg.rules, 1):
         if not _applies(rule, owner):
             continue
-        phrases = [(t, p) for t in rule.match if (p := fill(t, owner)) is not None]
+        phrases = [(t, p) for t in rule.match for p in fills(t, owner)]
         patterns = [(t, p, phrase_pattern(p)) for t, p in phrases]
         if not patterns:
             continue
@@ -278,7 +284,9 @@ def resolve_all(
     # by resource_key, so two distinct doc_ids that happen to share one
     # resource (e.g. the same artifact mirrored under two systems) can both
     # come back matched here and must still collapse to one citation.
-    reasons: list[str] = []
+    # One note per rule and phrase, not per document: a page grounded in a dozen
+    # reports would otherwise fill the review request with near-identical lines.
+    reasons: dict[str, list[str]] = {}
     for doc_id, reason in matched:
         doc = by_id.get(doc_id)
         if doc is None or doc.deleted:
@@ -288,8 +296,9 @@ def resolve_all(
             continue
         seen.add(key)
         kept.append(doc)
-        reasons.append(reason)
-    return kept, notes + reasons + rule_notes
+        reasons.setdefault(reason.removesuffix(f" via {doc_id}"), []).append(doc_id)
+    grouped = [f"{why} via {', '.join(ids)}" for why, ids in reasons.items()]
+    return kept, notes + grouped + rule_notes
 
 
 def problems_for(cfg: GroundingConfig) -> list[str]:

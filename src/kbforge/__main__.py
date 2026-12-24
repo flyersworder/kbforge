@@ -188,8 +188,8 @@ def main(argv: list[str] | None = None) -> int:
         "--synthesizer",
         choices=list(SYNTHESIZERS),
         default=None,
-        help="stub (default), llm, or describe (stub body + model-written "
-        "description and tags)",
+        help="stub (default), llm, describe (stub body + model-written "
+        "description and tags), or topic (a cited page per topic brief)",
     )
     r.add_argument(
         "--llm-set",
@@ -445,7 +445,8 @@ def _flag_mode(args: argparse.Namespace) -> int:
     if grounding_config.rules and not synthesizer_grounds(args.synthesizer):
         print(
             "grounding rules are validated but inactive: the "
-            f"{args.synthesizer} synthesizer does not ground; use --synthesizer llm"
+            f"{args.synthesizer} synthesizer does not ground; use "
+            "--synthesizer llm or topic"
         )
 
     try:

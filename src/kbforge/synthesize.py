@@ -156,6 +156,18 @@ def _generated(fm: ConceptFrontmatter) -> dict:
     return out
 
 
+def label(doc_id: str) -> str:
+    """The footnote label for a document: its doc_id, with only what cannot stand
+    in a label percent-encoded (whitespace, brackets, `^`, backslash, backtick, and
+    `|`, which ends a table cell)."""
+    return "".join(
+        "".join(f"%{b:02X}" for b in c.encode("utf-8"))
+        if c.isspace() or not c.isprintable() or c in "[]^\\`%|"
+        else c
+        for c in doc_id
+    )
+
+
 def _source_entry(anchor: ResourceAnchor) -> dict:
     """One OKF `sources` entry (§5.1).
 
@@ -192,6 +204,7 @@ def _render(
     title: str,
     description: str,
     body: str,
+    cites: bool = False,
 ) -> str:
     front: dict = {
         "type": fm.type,
@@ -203,6 +216,11 @@ def _render(
     # this update cannot shadow the four above (see OKF_OWNED).
     front.update(fm.facets)
     front["sources"] = [_source_entry(a) for a in fm.sources]
+    if cites:
+        # A footnote's label must BE the `id` (OKF §5.1), so an id a label cannot
+        # hold is encoded in both. Never the owner's: it identifies the concept.
+        for entry in front["sources"][1:]:
+            entry["id"] = label(entry["id"])
     if fm.links:
         front["links"] = fm.links
     if fm.tags:
@@ -220,10 +238,13 @@ def assemble(
     grounding: dict[str, list[CanonicalDocument]] | None = None,
     tags: dict[str, list[str]] | None = None,
     actors: dict[str, str] | None = None,
+    cited: dict[str, list[str]] | None = None,
 ) -> ProposedChange:
     """Build the ProposedChange frame from per-doc prose (doc, title, description,
-    body). Both synthesizers produce `items` differently and share this assembly, so
-    the kbforge-owned structural frame is identical regardless of prose source."""
+    body). Every synthesizer produces `items` its own way and shares this assembly, so
+    the kbforge-owned structural frame is identical regardless of prose source.
+
+    `cited` marks the documents whose body carries footnotes, and what they cite."""
     known = {concept_path(doc.doc_id) for doc, *_ in items} | set(existing_paths)
     files: dict[str, str] = {}
     concepts: dict[str, ConceptFrontmatter] = {}
@@ -250,7 +271,14 @@ def assemble(
             generated_by=(actors or {}).get(doc.doc_id, generated_by),
         )
         concepts[path] = fm
-        files[path] = _render(doc, fm, title=title, description=description, body=body)
+        files[path] = _render(
+            doc,
+            fm,
+            title=title,
+            description=description,
+            body=body,
+            cites=doc.doc_id in (cited or {}),
+        )
         summary.sources_changed.append(doc.anchor)
     summary.claims_added = sorted(concept_path(x) for x in changeset.added)
     summary.claims_modified = sorted(concept_path(x) for x in changeset.modified)
@@ -276,6 +304,7 @@ def assemble(
         files=files,
         concepts=concepts,
         summary=summary,
+        cited={concept_path(i): ids for i, ids in (cited or {}).items()},
     )
 
 

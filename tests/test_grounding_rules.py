@@ -108,7 +108,7 @@ def test_template_fields():
     assert template_fields("a}") is None
 
 
-from kbforge.grounding import fill, rule_matches  # noqa: E402
+from kbforge.grounding import fills, resolve_all, rule_matches  # noqa: E402
 
 
 def _doc(doc_id, title="T", text="", structured=None, deleted=False):
@@ -147,16 +147,16 @@ def _ids(matches):
 
 
 def test_fill_uses_facets_and_reserved_names():
-    assert fill("{native_id}", PRODUCT) == "IMC300"
-    assert fill("{title}", PRODUCT) == "IMC300 motor controller"
-    assert fill("{family} drivers", PRODUCT) == "MOTIX drivers"
-    assert fill("traction inverter", PRODUCT) == "traction inverter"
+    assert fills("{native_id}", PRODUCT) == ["IMC300"]
+    assert fills("{title}", PRODUCT) == ["IMC300 motor controller"]
+    assert fills("{family} drivers", PRODUCT) == ["MOTIX drivers"]
+    assert fills("traction inverter", PRODUCT) == ["traction inverter"]
 
 
 @pytest.mark.parametrize("template", ["{missing}", "{blank}", "x {missing}"])
 def test_a_phrase_with_a_missing_or_blank_field_is_dropped(template):
     owner = _doc("sql:A", structured={"type": "product", "blank": "  "})
-    assert fill(template, owner) is None
+    assert fills(template, owner) == []
 
 
 def test_matching_is_case_insensitive_and_on_word_boundaries():
@@ -401,9 +401,6 @@ def test_first_seen_writes_leave_no_temp_files(tmp_path: Path):
     assert [p.suffix for p in (tmp_path / FIRST_SEEN_DIR).iterdir()] == [".json"]
 
 
-from kbforge.grounding import resolve_all  # noqa: E402
-
-
 def test_without_rules_resolve_all_is_resolve():
     owner = _doc("sql:A")
     target = _doc("web:x")
@@ -496,3 +493,34 @@ def test_an_explicit_doc_does_not_consume_a_rules_newest_slot():
     docs, notes = resolve_all(owner, cfg, _by_id(owner, x, y, z), seen)
     assert [d.doc_id for d in docs] == ["web:x", "web:y", "web:z"]
     assert not any("capped" in n for n in notes)
+
+
+def test_a_list_field_fills_one_phrase_per_entry():
+    """A topic brief carries its own phrases, so one rule serves every topic."""
+    phrases = ["SiC MOSFET", " ", 800, None, "GaN"]
+    owner = _doc("t:sic", "SiC", structured={"phrases": phrases})
+    assert fills("{phrases}", owner) == ["SiC MOSFET", "800", "GaN"]
+    assert fills("{phrases} for {title}", owner)[0] == "SiC MOSFET for SiC"
+    assert fills("{missing}", owner) == []
+    blank = owner.model_copy(update={"structured": {"phrases": ["", " ", None]}})
+    assert fills("{phrases} for {title}", blank) == []
+    assert fills("plain", owner) == ["plain"]
+
+
+def test_two_list_fields_in_one_phrase_do_not_multiply():
+    many = [str(n) for n in range(50)]
+    owner = PRODUCT.model_copy(update={"structured": {"a": many, "b": many}})
+    assert fills("{a} {b}", owner) == []
+    twice = PRODUCT.model_copy(update={"structured": {"a": ["x", "x", "y"]}})
+    assert fills("{a}", twice) == ["x", "y"]
+
+
+def test_documents_matched_by_one_phrase_share_one_note():
+    docs = [_doc(f"web:{n}", text="The IMC300 is here.") for n in ("a", "b", "c")]
+    cfg = _cfg(_rule(match=["{native_id}"], newest=5))
+    kept, notes = resolve_all(PRODUCT, cfg, _by_id(PRODUCT, *docs), {})
+    assert len(kept) == 3
+    assert notes == [
+        "concepts/sql/IMC300/overview.md: grounded by rule 1 "
+        "('{native_id}' = 'IMC300') via web:a, web:b, web:c"
+    ]

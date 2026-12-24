@@ -59,7 +59,7 @@ the publisher writes, `.concepts` is the `ConceptFrontmatter` projection the law
 check. **A consumer reads the file; the gate reads the projection.** If they
 disagree, a concept ships unvalidated while `run_validators() == []` says it's fine.
 
-Three mechanisms keep them honest, and all must survive any refactor:
+Four mechanisms keep them honest, and all must survive any refactor:
 
 - `_check_projection_coherence` binds the path *sets* — every non-reserved file has
   a projection and vice versa.
@@ -67,6 +67,9 @@ Three mechanisms keep them honest, and all must survive any refactor:
   (`type`, `links`, `tags`, `generated.at`, `sources`).
 - `_check_related_section` binds the `## Related` body section to `links`. The
   pipeline renders it after synthesis, so a synthesizer can't forge it.
+- `_check_citations` binds a topic page's footnotes to `sources`. The model writes
+  `[^n]`; kbforge writes the labels and definitions, so it can't cite a document
+  it wasn't given.
 
 Facets merge into top-level frontmatter, so a source field named like an OKF key
 would shadow it in the file while the projection kept the good value. `_facets`

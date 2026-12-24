@@ -24,17 +24,17 @@ set okfquery's index encodes. Everything else stays readable (`@`, unicode)."""
 _LINE = re.compile(r"^- \[(?:\\.|[^\\\]])*\]\(/([^)\s]*)\)")
 
 
-def _text(text: str) -> str:
+def link_text(text: str) -> str:
     # Backslash first, so the escapes added after it are not doubled.
     for char in "\\[]`<":
         text = text.replace(char, "\\" + char)
     return text
 
 
-def _target(path: str) -> str:
+def link_target(path: str) -> str:
     return "".join(
         "".join(f"%{b:02X}" for b in c.encode("utf-8"))
-        if c in _UNSAFE or ord(c) < 0x21 or ord(c) == 0x7F
+        if c in _UNSAFE or c.isspace() or ord(c) < 0x21 or ord(c) == 0x7F
         else c
         for c in path
     )
@@ -47,10 +47,10 @@ def render_section(
     lines = [MARKER, "## Related", ""]
     for path in links:
         title = " ".join((titles.get(path) or "").split()) or path
-        line = f"- [{_text(title)}](/{_target(path)})"
+        line = f"- [{link_text(title)}](/{link_target(path)})"
         # Escaped like a title: a note holding `[x](/y)` would otherwise ship
         # a body link the projection never carried.
-        note = _text(" ".join((notes.get(path) or "").split()))
+        note = link_text(" ".join((notes.get(path) or "").split()))
         lines.append(f"{line} — {note}" if note else line)
     return "\n".join(lines) + "\n"
 
@@ -69,7 +69,7 @@ def with_related(
         proposal.files[path] = f"{body}\n\n{section}"
 
 
-def _body(content: str) -> str:
+def body_of(content: str) -> str:
     """Everything after the frontmatter, so a facet value that happens to hold
     the marker is not read as a section."""
     if not content.startswith("---"):
@@ -87,7 +87,7 @@ def section_targets(content: str) -> list[str] | None:
     title or prose line that merely contains it is not a section. A line that
     is the marker alone still is, which is what fails a source body carrying
     one loudly (architecture.md §7.4)."""
-    lines = _body(content).splitlines()
+    lines = body_of(content).splitlines()
     starts = [i for i, line in enumerate(lines) if line.strip() == MARKER]
     if not starts:
         return None

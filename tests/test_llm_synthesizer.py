@@ -6,15 +6,18 @@ from pydantic import ValidationError
 pytest.importorskip("pydantic_ai")
 
 from pydantic_ai import Agent  # noqa: E402
-from pydantic_ai.messages import ModelResponse, ToolCallPart  # noqa: E402
+from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart  # noqa: E402
+from pydantic_ai.models import Model  # noqa: E402
 from pydantic_ai.models.function import AgentInfo, FunctionModel  # noqa: E402
 
 from kbforge.llm_synthesizer import (  # noqa: E402
     _INSTRUCTIONS,
     LLMConfig,
     LLMSynthesizer,
+    SynthesisError,
     SynthesizedConcept,
     _strip_title_heading,
+    build_agent,
 )
 from kbforge.models import CanonicalDocument, ChangeSet, ResourceAnchor  # noqa: E402
 from kbforge.synthesize import GroundingSynthesizer, concept_path  # noqa: E402
@@ -56,17 +59,17 @@ def _synth(concept: SynthesizedConcept, **cfg) -> LLMSynthesizer:
 def test_llm_synthesizer_stamps_the_model_derived_actor():
     """Binds the seam, not the helper. `actor_for` and `assemble(generated_by=)`
     were each covered alone, so reverting this call site to interpolate the model
-    id whole — reintroducing the three-segment `kbforge/deepseek/deepseek-v4-flash`
+    id whole — reintroducing the three-segment `kbforge/deepseek/deepseek-v4.1-flash`
     actor — failed no test. The live suite would not catch it either: the gate
     checks that `generated.by` is non-blank, never its §7 shape."""
     doc = _doc()
     concept = SynthesizedConcept(title="X", description="X.", body="X.")
-    synth = _synth(concept, model="deepseek/deepseek-v4-flash")
+    synth = _synth(concept, model="deepseek/deepseek-v4.1-flash-1214")
 
     proposal = synth.synthesize([doc], ChangeSet(added=[doc.doc_id]))
 
     fm = proposal.concepts[concept_path(doc.doc_id)]
-    assert fm.generated_by == "kbforge/deepseek-v4-flash"
+    assert fm.generated_by == "kbforge/deepseek-v4.1-flash-1214"
     assert fm.generated_by.count("/") == 1  # §7 is <producer>/<version>
 
 
@@ -277,8 +280,6 @@ def test_grounding_documents_share_one_budget():
 
 from pydantic_ai.usage import RequestUsage  # noqa: E402
 
-from kbforge.llm_synthesizer import SynthesisError  # noqa: E402
-
 _GOOD = {
     "title": "X",
     "description": "About X.",
@@ -320,7 +321,7 @@ def test_output_truncated_at_max_tokens_is_named_as_such():
         synth.synthesize([_doc()], ChangeSet(added=["local_files:apps/x.md"]))
     message = str(err.value)
     assert concept_path("local_files:apps/x.md") in message
-    assert "deepseek/deepseek-v4-flash" in message
+    assert "deepseek/deepseek-v4.1-flash-1214" in message
     assert "max_tokens=1500" in message and "--llm-set max_tokens=" in message, message
 
 
@@ -396,3 +397,36 @@ def test_an_empty_instructions_value_means_none():
     `$EXTRA` must run with no extra guidance, not exit 2 (#44 review)."""
     assert LLMConfig(instructions=None).validate_env() == LLMConfig().validate_env()  # ty: ignore[invalid-argument-type]
     assert _prompt_seen(instructions=None) == _INSTRUCTIONS
+
+
+@pytest.mark.parametrize(
+    ("model", "sent"),
+    [
+        ("deepseek/deepseek-v4.1-flash-1214", True),
+        ("~deepseek/deepseek-flash-latest", True),
+        ("deepseek/deepseek-v4-flash", True),
+        ("openai/gpt-4o", False),
+    ],
+)
+def test_thinking_off_reaches_the_models_that_can_turn_it_off(monkeypatch, model, sent):
+    """pydantic-ai drops the setting for a model it does not know, and did for
+    v4.1: half the reading calls then spent `max_tokens` on reasoning."""
+    monkeypatch.setenv("OPENROUTER_API_KEY", "x")
+    agent = build_agent(LLMConfig(model=model), SynthesizedConcept, "", thinking=False)
+    assert isinstance(agent.model, Model)
+    assert agent.model.profile.get("supports_thinking", False) is sent
+
+
+@pytest.mark.parametrize("mode", ["tool", "prompted"])
+def test_a_rejected_answer_says_what_was_wrong_in_every_output_mode(mode):
+    """pydantic-ai records a rejection differently per mode, and per version."""
+
+    def fn(messages, info: AgentInfo):
+        if info.output_tools:
+            return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {})])
+        return ModelResponse(parts=[TextPart("{}")])
+
+    config = LLMConfig(output_mode=mode)
+    agent = LLMSynthesizer._build_agent(config, FunctionModel(fn))
+    with pytest.raises(SynthesisError, match="last problem: title: Field required"):
+        LLMSynthesizer(config, agent=agent).synthesize([_doc()], ChangeSet(added=["x"]))

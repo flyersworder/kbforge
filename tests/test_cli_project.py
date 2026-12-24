@@ -186,7 +186,10 @@ def test_one_misconfigured_source_runs_nothing(at, capsys):
     assert any(
         line.startswith("c: unknown connector 'nope'; available: ") for line in out
     )
-    assert "d: unknown synthesizer 'imaginary'; available: stub, llm, describe" in out
+    assert (
+        "d: unknown synthesizer 'imaginary'; available: stub, llm, describe, topic"
+        in out
+    )
     assert "publisher: 'out_dir' is required" in out
     assert not any(line.startswith("a  ") for line in out)
     assert not (at / ".kbforge" / "mirror").exists()

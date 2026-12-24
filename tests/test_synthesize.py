@@ -109,11 +109,11 @@ def test_generated_by_is_overridable_for_llm_synthesis():
     change = assemble(
         [(doc, "T", "D", "body")],
         ChangeSet(added=["local_files:apps/x.md"]),
-        generated_by="kbforge/deepseek-v4-flash",
+        generated_by="kbforge/deepseek-v4.1-flash-1214",
     )
     fm = change.concepts[concept_path("local_files:apps/x.md")]
 
-    assert fm.generated_by == "kbforge/deepseek-v4-flash"
+    assert fm.generated_by == "kbforge/deepseek-v4.1-flash-1214"
 
 
 def test_llm_actor_is_two_segment_for_a_provider_qualified_model():
@@ -124,7 +124,10 @@ def test_llm_actor_is_two_segment_for_a_provider_qualified_model():
     pydantic_ai — this needs no LLM and must always run."""
     from kbforge.llm_synthesizer import LLMConfig, actor_for
 
-    assert actor_for("deepseek/deepseek-v4-flash") == "kbforge/deepseek-v4-flash"
+    assert (
+        actor_for("deepseek/deepseek-v4.1-flash-1214")
+        == "kbforge/deepseek-v4.1-flash-1214"
+    )
     assert actor_for("gpt-5") == "kbforge/gpt-5"
     assert actor_for(LLMConfig().model).count("/") == 1  # the shipped default
 
