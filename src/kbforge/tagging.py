@@ -21,7 +21,7 @@ def phrase_pattern(phrase: str) -> re.Pattern[str]:
 
 
 _WORD = re.compile(r"\w+")
-_IOTA = frozenset("\u0345\u03b9\u0399\u1fbe")
+_IOTA = frozenset("\u0345\u03b9\u0399")
 """One case-insensitive class that holds a non-word character (the combining
 iota), so a phrase with any of them splits into words differently than its match."""
 

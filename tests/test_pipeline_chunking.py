@@ -572,3 +572,22 @@ def test_an_unchunked_noop_keeps_the_chunk_record(tmp_path):
     result, _, _ = _run(tmp_path, [_doc("a")])
     assert isinstance(result, NoOp)
     assert list((tmp_path / "state").glob("chunk-*.json"))
+
+
+def test_a_rule_does_not_cite_a_document_still_in_the_backlog(tmp_path):
+    """Its concept is not published yet, so the citation would dangle."""
+    rule = {"for": {"doc": ["sys:a"]}, "from": {"system": "sys"}, "match": ["zeta"]}
+    grounding = GroundingConfig.model_validate({"rules": [rule]})
+    pub = _Publisher()
+    docs = [_doc("a"), _doc("b", text="about zeta")]
+    synth = _GroundingSynth()
+    _run(
+        tmp_path,
+        docs,
+        cap=1,
+        publisher=pub,
+        synthesizer=synth,
+        grounding_config=grounding,
+    )
+    [path] = pub.changes[0].files
+    assert path == concept_path("sys:a") and "sys:b" not in pub.changes[0].files[path]

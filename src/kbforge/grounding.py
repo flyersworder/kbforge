@@ -123,8 +123,7 @@ def fills(template: str, owner: CanonicalDocument) -> list[str]:
     a `{field}` holds a list, so a topic brief can carry its own phrases. None at
     all when a field is missing or blank: matching an empty field would match
     everything, so the template is dropped for this owner only. The same when two
-    of its fields hold several values: every combination would be a phrase, and
-    each is searched for in every document."""
+    of its fields hold several values: every combination would be a phrase."""
     values = {n: _values(owner, n) for n in _FIELD.findall(template)}
     if sum(len(v) > 1 for v in values.values()) > 1:
         return []

@@ -28,9 +28,13 @@ def _doc(system, native_id, title, text, **structured):
     )
 
 
+def _rule(system, *match):
+    of = {"for": {"system": "p"}, "from": {"system": system}}
+    return {**of, "match": list(match), "newest": 9}
+
+
 def _cfg(*match):
-    rule = {"for": {"system": "p"}, "from": {"system": "w"}, "match": list(match)}
-    return GroundingConfig.model_validate({"rules": [{**rule, "newest": 9}]})
+    return GroundingConfig.model_validate({"rules": [_rule("w", *match)]})
 
 
 def _may_match(phrase: str, text: str) -> bool:
@@ -93,6 +97,7 @@ def test_a_run_with_the_index_selects_exactly_what_a_scan_does():
     rng = random.Random(7)
     text = [" ".join(rng.choices(ATOMS, k=12)) for _ in range(150)]
     docs = [_doc("w", f"{n}", rng.choice(ATOMS), t) for n, t in enumerate(text)]
+    docs += [_doc("v", f"{n}", "News", t) for n, t in enumerate(text[:40])]
     docs += [_doc("other", "x", "sic", "sic"), _doc("w", "gone", "sic", "sic")]
     docs[-1].deleted = True
     owners = [
@@ -100,13 +105,16 @@ def test_a_run_with_the_index_selects_exactly_what_a_scan_does():
         for n in range(80)
     ]
     by_id = {d.doc_id: d for d in [*docs, *owners]}
-    cfg = _cfg("{title}", "{tags}", "imc-300")
+    # Two rules that share a source system, and one with a system of its own.
+    rules = [_rule("w", "{title}", "{tags}"), _rule("v", "sic"), _rule("w", "imc-300")]
+    cfg = GroundingConfig.model_validate({"rules": rules})
     index = MatchIndex(cfg, by_id)
     cited = 0
     for owner in owners:
         scan = resolve_all(owner, cfg, by_id, {})
         assert resolve_all(owner, cfg, by_id, {}, index) == scan
         cited += len(scan[0])
+        assert {d.anchor.system for d in scan[0]} == {"w", "v"}
     assert cited > 100
 
 
