@@ -53,7 +53,7 @@ def test_bootstrap_run_publishes(tmp_path: Path):
         publish_config=pub,
     )
     assert isinstance(result, Published)
-    assert (Path(result.url) / "concepts/x/overview.md").exists()
+    assert (Path(result.url) / "concepts/local_files/x/overview.md").exists()
 
 
 def test_second_identical_run_is_noop(tmp_path: Path):
@@ -108,8 +108,8 @@ def test_link_to_unchanged_sibling_survives(tmp_path: Path):
         publish_config=pub,
     )  # only A changed
     assert isinstance(result, Published)
-    published_a = Path(result.url) / "concepts/a/overview.md"
-    assert "concepts/b/overview.md" in published_a.read_text("utf-8")
+    published_a = Path(result.url) / "concepts/local_files/a/overview.md"
+    assert "concepts/local_files/b/overview.md" in published_a.read_text("utf-8")
 
 
 def test_crlf_reencoding_is_a_noop(tmp_path: Path):
@@ -186,7 +186,10 @@ def test_run_uses_injected_synthesizer(tmp_path: Path):
         synthesizer=_FixedSynth(),
     )
     assert isinstance(result, Published)
-    assert "Injected body." in (Path(result.url) / "concepts/x/overview.md").read_text()
+    assert (
+        "Injected body."
+        in (Path(result.url) / "concepts/local_files/x/overview.md").read_text()
+    )
 
 
 def _doc(
@@ -331,7 +334,7 @@ def test_a_tombstone_reaches_the_publisher_as_a_removal(tmp_path):
     assert publisher.last_change is not None
 
     change = publisher.last_change
-    assert change.files_removed == ["concepts/gone/overview.md"]
+    assert change.files_removed == ["concepts/sys/gone/overview.md"]
 
 
 def test_a_synthesizer_cannot_decide_deletions(tmp_path):
@@ -343,14 +346,14 @@ def test_a_synthesizer_cannot_decide_deletions(tmp_path):
             change = StubSynthesizer().synthesize(
                 changed_docs, changeset, existing_paths
             )
-            change.files_removed = ["concepts/victim/overview.md"]
+            change.files_removed = ["concepts/sys/victim/overview.md"]
             return change
 
     _run_once(tmp_path, [_doc("a.md", "A")])
     publisher = _run_once(tmp_path, [_doc("a.md", "A2")], synthesizer=Meddling())
     assert publisher.last_change is not None
 
-    assert "concepts/victim/overview.md" not in publisher.last_change.files_removed
+    assert "concepts/sys/victim/overview.md" not in publisher.last_change.files_removed
 
 
 def test_a_tombstoned_concept_is_not_treated_as_an_existing_link_target(tmp_path):
@@ -366,8 +369,8 @@ def test_a_tombstoned_concept_is_not_treated_as_an_existing_link_target(tmp_path
     )
     assert publisher.last_change is not None
 
-    concept = publisher.last_change.concepts["concepts/keep/overview.md"]
-    assert "concepts/gone/overview.md" not in concept.links
+    concept = publisher.last_change.concepts["concepts/sys/keep/overview.md"]
+    assert "concepts/sys/gone/overview.md" not in concept.links
 
 
 def test_an_incremental_tombstone_keeps_a_referrers_other_links(tmp_path):
@@ -394,13 +397,13 @@ def test_an_incremental_tombstone_keeps_a_referrers_other_links(tmp_path):
     assert publisher.last_change is not None
 
     change = publisher.last_change
-    ref = "concepts/ref/overview.md"
+    ref = "concepts/sys/ref/overview.md"
     assert ref in change.files, "the referrer must be re-synthesized"
-    assert change.concepts[ref].links == ["concepts/other/overview.md"], (
+    assert change.concepts[ref].links == ["concepts/sys/other/overview.md"], (
         "the link to the still-published 'other' must survive; only the link "
         "to the deleted 'gone' may be dropped"
     )
-    assert "concepts/other/overview.md" in change.files[ref]
+    assert "concepts/sys/other/overview.md" in change.files[ref]
 
 
 def test_a_referrer_pulled_into_scope_is_explained_in_the_summary(tmp_path):
@@ -414,7 +417,7 @@ def test_a_referrer_pulled_into_scope_is_explained_in_the_summary(tmp_path):
     assert publisher.last_change is not None
 
     notes = publisher.last_change.summary.grounding_notes
-    assert any("concepts/ref/overview.md" in n for n in notes), notes
+    assert any("concepts/sys/ref/overview.md" in n for n in notes), notes
 
 
 def test_a_concept_linking_to_a_deleted_one_is_pulled_into_scope(tmp_path):
@@ -431,8 +434,8 @@ def test_a_concept_linking_to_a_deleted_one_is_pulled_into_scope(tmp_path):
     assert publisher.last_change is not None
 
     change = publisher.last_change
-    assert "concepts/referrer/overview.md" in change.files
-    assert change.concepts["concepts/referrer/overview.md"].links == []
+    assert "concepts/sys/referrer/overview.md" in change.files
+    assert change.concepts["concepts/sys/referrer/overview.md"].links == []
 
 
 def test_a_concept_whose_link_target_arrives_later_gets_the_link_back(tmp_path):
@@ -443,19 +446,19 @@ def test_a_concept_whose_link_target_arrives_later_gets_the_link_back(tmp_path):
     referrer = _doc("referrer.md", "Ref", relations=["sys:later.md"])
     first = _run_once(tmp_path, [referrer])
     assert first.last_change is not None
-    assert first.last_change.concepts["concepts/referrer/overview.md"].links == []
+    assert first.last_change.concepts["concepts/sys/referrer/overview.md"].links == []
 
     publisher = _run_once(tmp_path, [referrer, _doc("later.md", "Later")])
     change = publisher.last_change
     assert change is not None
-    assert "concepts/referrer/overview.md" in change.files, (
+    assert "concepts/sys/referrer/overview.md" in change.files, (
         "the referrer was not rebuilt when its link target arrived"
     )
-    assert change.concepts["concepts/referrer/overview.md"].links == [
-        "concepts/later/overview.md"
+    assert change.concepts["concepts/sys/referrer/overview.md"].links == [
+        "concepts/sys/later/overview.md"
     ]
     assert any(
-        n.startswith("concepts/referrer/overview.md") and "restore a link" in n
+        n.startswith("concepts/sys/referrer/overview.md") and "restore a link" in n
         for n in change.summary.grounding_notes
     ), change.summary.grounding_notes
 
@@ -511,7 +514,7 @@ def test_pipeline_still_accepts_a_tombstone_from_a_complete_fetch(tmp_path):
         publish_config={},
     )
     assert publisher.last_change is not None, f"pipeline did not publish: {result!r}"
-    assert publisher.last_change.files_removed == ["concepts/gone/overview.md"]
+    assert publisher.last_change.files_removed == ["concepts/sys/gone/overview.md"]
 
 
 class _GroundingSynth:
@@ -796,13 +799,9 @@ def test_a_grounded_by_edit_rebuilds_the_concept(tmp_path: Path):
 
 
 def test_a_link_is_not_rescued_by_another_systems_document(tmp_path: Path):
-    """Grounding requires ONE shared mirror, so `existing` now sees every
-    system's documents -- and `concept_path` drops the system prefix, so
-    `sys:ghost` and `other:ghost` occupy one bundle path. Unscoped, a link to a
-    document that does not exist in THIS system publishes as surviving because
-    another system happens to hold one with the same native_id, and §4.4 law 2
-    never sees a dangling link. `existing` is scoped the same way the drift scan
-    scopes its candidates, and for the same reason."""
+    """The mirror is shared, so another system can hold a document with the same
+    native_id. A relation names a doc_id, so that document must not stand in for
+    one that does not exist in this system."""
     _run_once(tmp_path, [_doc("ghost", "Ghost", system="other")])
     pub = _run_once(tmp_path, [_doc("ref", "Ref", relations=["sys:ghost"])])
     assert pub.last_change is not None
@@ -942,17 +941,31 @@ def test_drift_is_evaluated_when_this_runs_fetch_is_empty(tmp_path: Path):
     assert concept_path("sys:a") in pub.last_change.files
 
 
-def test_two_systems_claiming_one_bundle_path_abort_the_run(tmp_path: Path):
-    """`concept_path` drops the system prefix, so `sys:readme` and `other:readme`
-    render one file on two sync branches and whichever merges second silently
-    overwrites the other. The shared mirror this design requires is what makes
-    the collision reachable, so the run aborts rather than publishing into it."""
-    _run_once(tmp_path, [_doc("readme", "Wiki readme", system="other")])
-    result, _ = _run_result(tmp_path, [_doc("readme", "Notes readme")])
+def test_two_systems_with_one_native_id_both_publish(tmp_path: Path):
+    """The system is in the path, so numeric ids in two tables do not collide."""
+    first = _run_once(
+        tmp_path, [_doc("42", "A product", system="products")], connector_name="p"
+    )
+    second = _run_once(
+        tmp_path, [_doc("42", "An app", system="applications")], connector_name="a"
+    )
+    assert first.last_change is not None and second.last_change is not None
+    assert list(first.last_change.files) == ["concepts/products/42/overview.md"]
+    assert list(second.last_change.files) == ["concepts/applications/42/overview.md"]
+
+
+def test_one_system_still_collides_on_a_and_a_md(tmp_path: Path):
+    """The stem rule drops `.md`, so two ids of one system can still render one
+    file, and whichever was written last would silently win."""
+    result, publisher = _run_result(
+        tmp_path, [_doc("readme", "One"), _doc("readme.md", "Two")]
+    )
     assert isinstance(result, Aborted)
-    slugs = {f.law for f in result.failures}
-    assert "bundle-path-collision" in slugs
-    assert any("other:readme" in f.message for f in result.failures)
+    (failure,) = result.failures
+    assert failure.law == "bundle-path-collision"
+    assert failure.concept_path == "concepts/sys/readme/overview.md"
+    assert failure.message.startswith("sys:readme and sys:readme.md are different")
+    assert publisher.last_change is None
 
 
 def test_two_instances_of_one_connector_keep_separate_cursors(tmp_path: Path):
@@ -1078,7 +1091,7 @@ def test_a_new_matching_article_regrounds_the_product_on_its_own_run(tmp_path):
     assert pub.last_change is not None
     notes = pub.last_change.summary.grounding_notes
     assert (
-        "concepts/IMC300/overview.md: grounded by rule 1 "
+        "concepts/sql/IMC300/overview.md: grounded by rule 1 "
         "('{native_id}' = 'IMC300') via web:skyworks"
     ) in notes
 

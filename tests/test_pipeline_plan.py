@@ -199,13 +199,13 @@ def test_plan_verdict_matches_run(tmp_path):
 
     # A bundle-path collision: both abort with the same failures.
     world = tmp_path / "collision"
-    _run(world, [_doc("readme", system="other")], name="other")
-    p = _plan(world, [_doc("readme")])
-    r = _run(world, [_doc("readme")])
+    twins = [_doc("readme"), _doc("readme.md")]
+    p = _plan(world, twins)
+    r = _run(world, twins)
     assert isinstance(p, Aborted) and isinstance(r, Aborted)
     assert p.failures == r.failures
     assert [f.law for f in p.failures] == ["bundle-path-collision"]
-    assert p.failures[0].message.startswith("a:readme and other:readme are different")
+    assert p.failures[0].message.startswith("a:readme and a:readme.md are different")
 
     # An ownership violation: both abort with run's wording.
     world = tmp_path / "ownership"

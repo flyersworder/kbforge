@@ -230,16 +230,13 @@ def _drift_candidates(
 
 
 def _scope_failures(by_id: dict[str, CanonicalDocument]) -> list[Failure]:
-    """A path collision on the shared mirror, reported rather than published
-    into.
+    """A path collision, reported rather than published into.
 
-    `concept_path` drops the system prefix, so `wiki:readme` and `notes:readme`
-    render one file on two sync branches; whichever merges second overwrites the
-    other with no validator, no conflict, and no note. This check is also what
-    makes resolving links by doc_id unambiguous across systems (#41): one doc_id
-    per bundle path. System-qualified bundle paths would remove the collision at
-    its root, but that rewrites every published path, so it is its own release
-    (#42)."""
+    The system is in the path, so two systems cannot collide, but two ids of one
+    system can: `concept_path` drops `.md`, so `wiki:readme` and `wiki:readme.md`
+    render one file and whichever was written last would win with no validator
+    and no note. This check is also what makes resolving links by doc_id
+    unambiguous (#41): one doc_id per bundle path."""
     failures: list[Failure] = []
 
     owners: dict[str, str] = {}
@@ -800,15 +797,10 @@ def _run(
     # pulled into scope above. `docs` is unioned in because this run's additions
     # are not in the mirror yet. Tombstones are subtracted from both: a concept
     # this run deletes must not count as a resolvable link target.
-    # Scoped to `systems` for the same reason the drift scan is: cross-source
-    # grounding requires ONE shared mirror, so `mirror_docs` now carries every
-    # system's documents, and `concept_path` drops the system prefix — so
-    # `wiki:readme.md` and `notes:readme.md` occupy one bundle path. Unscoped, a
-    # link to a document that does not exist in this system publishes as
-    # *surviving* because another system happens to hold one with the same
-    # native_id, and law 2 never sees the dangling link. Resolved link targets
-    # are unioned in on top: they were resolved by doc_id, not by path, so they
-    # cannot be rescued by another system's document.
+    # Scoped to `systems`, plus the targets this run's links resolved to by
+    # doc_id: the mirror is shared, so `mirror_docs` carries every system's
+    # documents, and law 2 should vouch only for a path something here actually
+    # resolved to.
     tombstoned = {concept_path(doc_id) for doc_id in changeset.removed}
     existing = (
         frozenset(

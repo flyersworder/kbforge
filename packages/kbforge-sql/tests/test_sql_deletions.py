@@ -22,7 +22,15 @@ def _run(tmp_path: Path, cfg: dict):
 
 
 def _concept(tmp_path: Path, native_id: str) -> Path:
-    return tmp_path / "out" / "sync-products" / "concepts" / native_id / "overview.md"
+    return (
+        tmp_path
+        / "out"
+        / "sync-products"
+        / "concepts"
+        / "products"
+        / native_id
+        / "overview.md"
+    )
 
 
 def _prior(*ids: str) -> Cursor:

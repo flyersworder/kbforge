@@ -127,7 +127,9 @@ def test_cli_run_local_files_via_generic_config(tmp_path: Path, capsys):
     )
     assert code == 0
     assert "Published" in capsys.readouterr().out
-    assert (tmp_path / "out" / "sync-local_files" / "concepts/x/overview.md").exists()
+    assert (
+        tmp_path / "out" / "sync-local_files" / "concepts/local_files/x/overview.md"
+    ).exists()
 
 
 def test_cli_run_git_commits_via_generic_config(tmp_path: Path, capsys):
@@ -246,7 +248,7 @@ def test_run_llm_synthesizer_offline(tmp_path: Path, capsys, monkeypatch):
     assert (
         "Body from LLM."
         in (
-            tmp_path / "out" / "sync-local_files" / "concepts/x/overview.md"
+            tmp_path / "out" / "sync-local_files" / "concepts/local_files/x/overview.md"
         ).read_text()
     )
 
@@ -504,7 +506,9 @@ def test_a_synthesis_failure_is_one_line_not_a_traceback(tmp_path, capsys, monke
     from kbforge.llm_synthesizer import SynthesisError
 
     def boom(*args, **kwargs):
-        raise SynthesisError("concepts/x/overview.md: model output hit max_tokens=1500")
+        raise SynthesisError(
+            "concepts/local_files/x/overview.md: model output hit max_tokens=1500"
+        )
 
     monkeypatch.setattr(cli, "run", boom)
     monkeypatch.setenv("OPENROUTER_API_KEY", "k")
@@ -516,8 +520,8 @@ def test_a_synthesis_failure_is_one_line_not_a_traceback(tmp_path, capsys, monke
     out = capsys.readouterr().out
     assert code == 1
     assert out.strip() == (
-        "Synthesis failed: concepts/x/overview.md: model output hit max_tokens=1500"
-        " (nothing was published; the next run retries)"
+        "Synthesis failed: concepts/local_files/x/overview.md: model output hit "
+        "max_tokens=1500 (nothing was published; the next run retries)"
     ), out
 
 
@@ -556,7 +560,7 @@ def test_run_describe_synthesizer_offline(tmp_path: Path, capsys, monkeypatch):
                  *_plumbing(tmp_path)])  # fmt: skip
     assert code == 0 and "Published" in capsys.readouterr().out
     text = (
-        tmp_path / "out" / "sync-local_files" / "concepts/x/overview.md"
+        tmp_path / "out" / "sync-local_files" / "concepts/local_files/x/overview.md"
     ).read_text()
     assert "description: Says what X is." in text and "- x" in text
 
@@ -624,8 +628,19 @@ def test_links_flag_renders_a_related_section(tmp_path: Path, capsys):
         ]
     )
     assert code == 0, capsys.readouterr().out
-    page = tmp_path / "out" / "sync-local_files" / "concepts" / "a" / "overview.md"
-    assert "- [B](/concepts/b/overview.md) — why they relate" in page.read_text("utf-8")
+    page = (
+        tmp_path
+        / "out"
+        / "sync-local_files"
+        / "concepts"
+        / "local_files"
+        / "a"
+        / "overview.md"
+    )
+    assert (
+        "- [B](/concepts/local_files/b/overview.md) — why they relate"
+        in page.read_text("utf-8")
+    )
 
 
 def test_a_malformed_links_file_exits_2_before_fetching(tmp_path: Path, capsys):

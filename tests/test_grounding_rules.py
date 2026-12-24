@@ -215,7 +215,9 @@ def test_newest_first_by_first_seen_then_doc_id_and_capped():
     }
     matches, notes = rule_matches(PRODUCT, cfg, _by_id(PRODUCT, a, b, c), seen)
     assert [d for d, _ in matches] == ["web:b", "web:c"]
-    assert notes == ["concepts/IMC300/overview.md: rule 1 capped at 2; dropped web:a"]
+    assert notes == [
+        "concepts/sql/IMC300/overview.md: rule 1 capped at 2; dropped web:a"
+    ]
 
 
 def test_a_by_facet_outranks_first_seen_and_falls_back_when_absent():
@@ -234,7 +236,7 @@ def test_an_unparseable_by_value_falls_back_with_a_note():
     matches, notes = rule_matches(PRODUCT, cfg, _by_id(PRODUCT, odd), {})
     assert [d for d, _ in matches] == ["web:a"]
     assert notes == [
-        "concepts/IMC300/overview.md: rule 1: web:a has an unparseable "
+        "concepts/sql/IMC300/overview.md: rule 1: web:a has an unparseable "
         "'published' value 'last Tuesday'; ranked by first-seen"
     ]
 
@@ -256,7 +258,7 @@ def test_the_reason_note_names_rule_phrase_and_document():
     hit = _doc("web:a", text="IMC300")
     ((doc_id, reason),), _ = rule_matches(PRODUCT, cfg, _by_id(PRODUCT, hit), {})
     assert reason == (
-        "concepts/IMC300/overview.md: grounded by rule 1 "
+        "concepts/sql/IMC300/overview.md: grounded by rule 1 "
         "('{native_id}' = 'IMC300') via web:a"
     )
 
@@ -300,7 +302,7 @@ def test_the_cap_note_summarizes_many_dropped_docs_instead_of_listing_them():
     _, notes = rule_matches(PRODUCT, cfg, _by_id(PRODUCT, *docs), seen)
     (note,) = notes
     assert note == (
-        "concepts/IMC300/overview.md: rule 1 capped at 2; dropped 8 "
+        "concepts/sql/IMC300/overview.md: rule 1 capped at 2; dropped 8 "
         "(first 5: web:002, web:003, web:004, web:005, web:006, …)"
     )
 
@@ -318,8 +320,8 @@ def test_unparseable_by_notes_are_limited_to_kept_candidates_in_doc_id_order():
     matches, notes = rule_matches(PRODUCT, cfg, _by_id(PRODUCT, kept, dropped), seen)
     assert [d for d, _ in matches] == ["web:kept"]
     assert notes == [
-        "concepts/IMC300/overview.md: rule 1 capped at 1; dropped web:zzz-dropped",
-        "concepts/IMC300/overview.md: rule 1: web:kept has an unparseable "
+        "concepts/sql/IMC300/overview.md: rule 1 capped at 1; dropped web:zzz-dropped",
+        "concepts/sql/IMC300/overview.md: rule 1: web:kept has an unparseable "
         "'published' value 'not-a-date'; ranked by first-seen",
     ]
 
@@ -443,7 +445,7 @@ def test_rule_documents_carry_their_reason_notes():
     docs, notes = resolve_all(owner, _cfg(_rule()), _by_id(owner, hit), {})
     assert [d.doc_id for d in docs] == ["web:a"]
     assert notes == [
-        "concepts/IMC300/overview.md: grounded by rule 1 "
+        "concepts/sql/IMC300/overview.md: grounded by rule 1 "
         "('{native_id}' = 'IMC300') via web:a"
     ]
 

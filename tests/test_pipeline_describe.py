@@ -170,7 +170,7 @@ def test_an_arrival_rebuild_reuses_the_record(tmp_path):
     assert calls == ["call"]
     _, pub = _run_result(tmp_path, [ref, _doc("later.md", "Later")],
                          synthesizer=_describer(mirror, calls))  # fmt: skip
-    assert "concepts/ref/overview.md" in pub.last_change.files  # rebuilt (arrival)
+    assert "concepts/sys/ref/overview.md" in pub.last_change.files  # rebuilt (arrival)
     assert calls == ["call", "call"], "only `later` may call the model"
 
 
@@ -191,7 +191,7 @@ def test_a_tombstone_referrer_rebuild_reuses_the_record(tmp_path):
         synthesizer=_describer(mirror, calls),
     )
     # rebuilt (tombstone referrer), link to the removed concept dropped
-    assert "concepts/keeper/overview.md" in pub.last_change.files
+    assert "concepts/sys/keeper/overview.md" in pub.last_change.files
     assert calls == ["call", "call"], "keeper's record is reused; zero new model calls"
 
 

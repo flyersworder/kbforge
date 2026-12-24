@@ -1435,20 +1435,38 @@ def test_an_unchanged_owner_is_not_offered_for_reset(at, capsys):
     assert _lines(capsys)[-1] == f"b  {HINT}"
 
 
-def test_renaming_a_source_and_its_system_together_names_the_way_out(at, capsys):
+STALE = (
+    "note: source 'docs', no longer in the project file, recorded system "
+    "'local_files'. Run `kbforge reset docs` to forget its documents."
+)
+
+
+def test_renaming_a_source_and_its_system_together_names_the_old_one(at, capsys):
+    """Nothing collides now that the system is in the path, so without the note
+    the old concepts would stay in the bundle with nothing to say so."""
     _docs(at, "docs", "a")
     _project(at, {"docs": _local("./docs")})
     assert main(["run"]) == 0
     _project(at, {"handbook": _local("./docs", system="handbook")})
     for verb in ("plan", "run"):
         capsys.readouterr()
-        assert main([verb]) == 1
-        assert _lines(capsys)[-1] == (
-            "handbook  hint: source 'docs', no longer in the project file, recorded "
-            "system 'local_files'. Run `kbforge reset docs` to forget its documents."
-        )
+        assert main([verb]) == 0
+        assert _lines(capsys)[0] == STALE
     assert main(["reset", "docs", "--yes"]) == 0
+    capsys.readouterr()
     assert main(["run"]) == 0
+    assert not any("note:" in line for line in _lines(capsys))
+
+
+def test_a_renamed_source_keeping_its_system_gets_no_stale_note(at, capsys):
+    _docs(at, "docs", "a")
+    _project(at, {"docs": _local("./docs")})
+    assert main(["run"]) == 0
+    _project(at, {"handbook": _local("./docs")})
+    assert main(["run"]) == 0  # handbook now owns local_files
+    capsys.readouterr()
+    assert main(["run"]) == 0
+    assert not any("no longer in the project file" in x for x in _lines(capsys))
 
 
 def test_moving_to_another_connector_and_system_is_refused(at, monkeypatch, capsys):
@@ -1464,21 +1482,15 @@ def test_moving_to_another_connector_and_system_is_refused(at, monkeypatch, caps
     assert any("[source-system-changed] x:" in line for line in _lines(capsys))
 
 
-def test_a_collision_between_current_sources_names_no_stale_one(at, capsys):
-    _docs(at, "old", "z")
-    _docs(at, "one", "a")
-    _docs(at, "two", "a")
-    _project(at, {"gone": _local("./old", system="archive")})
-    assert main(["run"]) == 0
+def test_two_folders_with_the_same_file_name_both_publish(at, capsys):
+    _docs(at, "one", "readme")
+    _docs(at, "two", "readme")
     _project(
         at,
         {"a": _local("./one", system="one"), "b": _local("./two", system="two")},
     )
-    capsys.readouterr()
-    assert main(["run"]) == 1
-    out = _lines(capsys)
-    assert any("[bundle-path-collision]" in line for line in out)
-    assert not any("hint:" in line for line in out)
+    assert main(["run"]) == 0
+    assert [line.split()[1] for line in _lines(capsys)] == ["Published:", "Published:"]
 
 
 def test_a_source_that_never_fetched_anything_records_its_new_config(at, capsys):

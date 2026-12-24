@@ -8,7 +8,6 @@ runs, the lock held across every source, and `sources.json`."""
 from __future__ import annotations
 
 import os
-import re
 import sys
 import traceback
 from collections.abc import Callable
@@ -420,19 +419,25 @@ def _hint(
                     entries[owner],
                 )
             ]
-        elif f.law == "bundle-path-collision":
-            # A source renamed together with its system: the old name's
-            # documents are still in the mirror and no source here owns them.
-            hints += [
-                f"hint: source '{stale}', no longer in the project file, recorded "
-                f"system '{system}'. Run `kbforge reset {stale}` to forget its "
-                "documents."
-                for stale, entry in entries.items()
-                for system in entry.systems
-                if system not in _owners(project, entries, "")
-                and re.search(rf"(^| and ){re.escape(system)}:", f.message)
-            ]
     return list(dict.fromkeys(hints))
+
+
+def _stale_notes(project: Project, entries: dict[str, SourceEntry]) -> list[str]:
+    """A source dropped or renamed while it still owned documents. Its concepts
+    stay in the bundle, and since the system is in the path nothing collides to
+    say so. A system another source took over is that source's now, and a source
+    renamed with its config intact keeps its slot, so its new name is about to
+    take over too."""
+    owned = _owners(project, entries, "")
+    slots = {(s.connector, instance_key(s.config)) for s in project.sources.values()}
+    return [
+        f"note: source '{name}', no longer in the project file, recorded system "
+        f"'{system}'. Run `kbforge reset {name}` to forget its documents."
+        for name, entry in entries.items()
+        if name not in project.sources and (entry.connector, entry.digest) not in slots
+        for system in entry.systems
+        if system not in owned
+    ]
 
 
 def _config_changed(connector: str, config: dict, old: SourceEntry | None) -> bool:
@@ -496,6 +501,8 @@ def _plan_sources(project: Project, names: list[str]) -> int:
     # record (not just adding to it) is what lets a system it gave up go to a
     # later source, as it does in run.
     planned = dict(entries)
+    for line in _stale_notes(project, entries):
+        print(line)
     width = max(len(s.name) for s in sources)
     code = 0
     for rs in sources:
@@ -591,6 +598,8 @@ def _run_sources(project: Project, names: list[str]) -> int:
     if isinstance(loaded, int):
         return loaded
     sources, entries = loaded
+    for line in _stale_notes(project, entries):
+        print(line)
 
     grounding = sources[0].grounding_config if sources else None
     if (
