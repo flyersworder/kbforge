@@ -22,7 +22,7 @@ from kbforge.atomic import write_text_atomic
 from kbforge.mirror import slot_key
 from kbforge.models import CanonicalDocument, resource_key
 from kbforge.synthesize import concept_path
-from kbforge.tagging import nfc, phrase_pattern
+from kbforge.tagging import nfc, phrase_pattern, phrase_words, words
 
 DEFAULT_MAX_GROUNDING_DOCS = 5
 
@@ -123,8 +123,7 @@ def fills(template: str, owner: CanonicalDocument) -> list[str]:
     a `{field}` holds a list, so a topic brief can carry its own phrases. None at
     all when a field is missing or blank: matching an empty field would match
     everything, so the template is dropped for this owner only. The same when two
-    of its fields hold several values: every combination would be a phrase, and
-    each is searched for in every document."""
+    of its fields hold several values: every combination would be a phrase."""
     values = {n: _values(owner, n) for n in _FIELD.findall(template)}
     if sum(len(v) > 1 for v in values.values()) > 1:
         return []
@@ -165,6 +164,59 @@ def _as_time(value: object) -> datetime | None:
     return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
 
 
+class MatchIndex:
+    """Which documents can hold a phrase, for one run's `by_id` (#30). It only
+    skips documents the pattern would not match; the pattern still decides. Built
+    on first use, in one pass over the texts, and only for the words that the
+    rules look for on behalf of some document in `by_id`."""
+
+    def __init__(
+        self, cfg: GroundingConfig, by_id: dict[str, CanonicalDocument]
+    ) -> None:
+        self._cfg = cfg
+        self._by_id = by_id
+        self._systems: dict[str, list[CanonicalDocument]] = {}
+        self._known: set[str] = set()
+        self._holding: dict[tuple[str, str], dict[str, CanonicalDocument]] = {}
+        self._built = False
+
+    def _build(self) -> None:
+        self._built = True
+        for rule in self._cfg.rules:
+            self._systems[rule.from_.system] = []
+            for owner in self._by_id.values():
+                if _applies(rule, owner):
+                    for template in rule.match:
+                        for phrase in fills(template, owner):
+                            self._known |= phrase_words(phrase) or frozenset()
+        for doc in self._by_id.values():
+            system = doc.anchor.system
+            if system not in self._systems:
+                continue
+            self._systems[system].append(doc)
+            for word in words(nfc(f"{doc.title}\n{doc.text}")) & self._known:
+                self._holding.setdefault((system, word), {})[doc.doc_id] = doc
+
+    def documents(self, system: str, phrases: list[str]) -> list[CanonicalDocument]:
+        """Every document of `system` that any of `phrases` could match."""
+        if not self._built:
+            self._build()
+        found: dict[str, CanonicalDocument] = {}
+        for phrase in phrases:
+            wanted = phrase_words(phrase)
+            if wanted is None or not wanted <= self._known:
+                return self._systems.get(system, [])
+            holding = sorted(
+                (self._holding.get((system, w), {}) for w in wanted), key=len
+            )
+            found.update(
+                (doc_id, doc)
+                for doc_id, doc in holding[0].items()
+                if all(doc_id in other for other in holding[1:])
+            )
+        return list(found.values())
+
+
 def rule_matches(
     owner: CanonicalDocument,
     cfg: GroundingConfig,
@@ -172,6 +224,7 @@ def rule_matches(
     first_seen: dict[str, datetime],
     *,
     exclude: frozenset[str] = frozenset(),
+    index: MatchIndex | None = None,
 ) -> tuple[list[tuple[str, str]], list[str]]:
     """Rule-selected grounding for `owner`: `(doc_id, reason)` in rank order,
     plus cap and unparseable-date notes. Pure and deterministic over `by_id`.
@@ -185,7 +238,9 @@ def rule_matches(
     to) lets an explicit doc that also ranks in a rule's top N take one of its
     `newest` slots and then get dropped as a duplicate: the rule cites one
     fewer document than `newest` promises, and the cap note can name a doc
-    that was never really capped out."""
+    that was never really capped out.
+
+    `index` saves searching documents that cannot match; the result is the same."""
     path = concept_path(owner.doc_id)
     matched: list[tuple[str, str]] = []
     # Grows as each rule keeps documents, so a later rule ranks and caps only
@@ -207,7 +262,12 @@ def rule_matches(
         # GitHub's 65,536-char review-body limit, and nothing commits on
         # failure, so every later run failed the same way).
         unparseable: dict[str, object] = {}
-        for doc in by_id.values():
+        searched = (
+            by_id.values()
+            if index is None
+            else index.documents(rule.from_.system, [p for _, p in phrases])
+        )
+        for doc in searched:
             if (
                 doc.deleted
                 or doc.doc_id == owner.doc_id
@@ -264,6 +324,7 @@ def resolve_all(
     cfg: GroundingConfig,
     by_id: dict[str, CanonicalDocument],
     first_seen: dict[str, datetime],
+    index: MatchIndex | None = None,
 ) -> tuple[list[CanonicalDocument], list[str]]:
     """Everything that grounds `owner`: explicit grounding first, resolved and
     capped exactly as before, then rule matches on top. A hand-picked source is
@@ -278,7 +339,7 @@ def resolve_all(
     # rank in a rule's top `newest` never consumes one of its slots (§4).
     seen = {resource_key(owner.anchor)} | {resource_key(d.anchor) for d in kept}
     matched, rule_notes = rule_matches(
-        owner, cfg, by_id, first_seen, exclude=frozenset(seen)
+        owner, cfg, by_id, first_seen, exclude=frozenset(seen), index=index
     )
     # Still needed: `rule_matches` dedups its own `matched` list by doc_id, not
     # by resource_key, so two distinct doc_ids that happen to share one

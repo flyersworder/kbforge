@@ -12,7 +12,7 @@ pytest.importorskip("pydantic_ai")
 from pydantic_ai.messages import ModelResponse, ToolCallPart  # noqa: E402
 from pydantic_ai.models.function import AgentInfo, FunctionModel  # noqa: E402
 
-from kbforge import topic_synthesizer  # noqa: E402
+from kbforge import grounding, topic_synthesizer  # noqa: E402
 from kbforge.__main__ import main  # noqa: E402
 from kbforge.canonical import content_hash  # noqa: E402
 from kbforge.extracts import Extract, read_extracts, write_extracts  # noqa: E402
@@ -193,3 +193,21 @@ def test_a_deleted_topic_leaves_no_cache_behind(tmp_path):
     go(doc("a", True))
     assert read_extracts(tmp_path / "m", "topics:a", "k") == {}
     assert read_extracts(tmp_path / "m", "topics:b", "k") != {}
+
+
+def test_a_run_searches_only_documents_holding_a_topic_s_words(at, calls, monkeypatch):
+    """A no-op run resolves every rule again, so a scan here is paid every time."""
+    for i in range(20):
+        Path(f"reports/other{i}.md").write_text(f"Nothing to see {i}.\n", "utf-8")
+    assert main(["run"]) == 0
+    given: list[int] = []
+    real = grounding.MatchIndex.documents
+
+    def documents(self, system, phrases):
+        found = real(self, system, phrases)
+        given.append(len(found))
+        return found
+
+    monkeypatch.setattr(grounding.MatchIndex, "documents", documents)
+    assert main(["run"]) == 0
+    assert given == [3]

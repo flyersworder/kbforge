@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.1] - 2026-12-24
+
+### Changed
+
+- **Grounding rules match much faster on a large mirror** (#30): a run looks up which
+  documents hold a phrase's words and searches only those. 500 concepts against
+  2,000 documents of about 10 KB took a minute and a half or more on every run, a
+  no-op included, and now take one to four seconds. What a rule selects is
+  unchanged. A phrase without a letter or digit (`++`), or with a Greek iota, still
+  searches every document, and one or two concepts gain nothing.
+
 ## [0.19.0] - 2026-12-24
 
 ### Added
@@ -1034,7 +1045,8 @@ production protocol.
   --set KEY=VALUE ...` resolves the connector from the registry and takes YAML-typed
   config, with no per-connector knowledge in the CLI.
 
-[Unreleased]: https://github.com/flyersworder/kbforge/compare/v0.19.0...HEAD
+[Unreleased]: https://github.com/flyersworder/kbforge/compare/v0.19.1...HEAD
+[0.19.1]: https://github.com/flyersworder/kbforge/compare/v0.19.0...v0.19.1
 [0.19.0]: https://github.com/flyersworder/kbforge/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/flyersworder/kbforge/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/flyersworder/kbforge/compare/v0.16.0...v0.17.0

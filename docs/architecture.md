@@ -1362,6 +1362,11 @@ shared mirror avoids both — a document's origin is irrelevant to whether it
 grounds something, so one `web` system keeps working under any number of
 rules.
 
+A run indexes which documents hold the words the rules look for, and runs the
+exact pattern on those alone (`MatchIndex`). The index may only skip a document
+the pattern would not match; which characters count as equal is `re.IGNORECASE`'s
+answer, checked over every code point.
+
 Explicit grounding still resolves first, under `max_grounding_docs` as before;
 rule matches come on top, each rule capped at its own `newest` (default 3),
 ranked newest-first and deduplicated against the explicit set — a hand-picked

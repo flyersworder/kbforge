@@ -257,13 +257,6 @@ review gate. None of these makes an untrusted page safe to publish unreviewed.
 
 ## 9. Deferred
 
-- **A matching index or prefilter.** Matching is O(owners × mirror docs ×
-  text) every run with rules -- measured 96s/run for 500 owners × 2,000 10KB
-  docs. An index, or a sound case-insensitive substring prefilter ahead of the
-  word-boundary regex, would cut this; `casefold()` and `re.IGNORECASE` do not
-  agree on every codepoint (Turkish dotless ı / dotted İ), so a prefilter built
-  on one and a match built on the other can silently disagree about a hit.
-  Known limit for now; see the CHANGELOG.
 - **Reader-provided dates in `kbforge-mcp`**, so web pages carry a `published`
   facet from their metadata and `by: published` works for Scout. Until then,
   web documents rank by first-seen. `kbforge-sql` date columns work with `by`

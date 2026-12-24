@@ -30,6 +30,7 @@ from kbforge.described import delete_described, write_described
 from kbforge.extracts import delete_extracts
 from kbforge.grounding import (
     GroundingConfig,
+    MatchIndex,
     declared_ids,
     delete_first_seen,
     delete_sidecar,
@@ -665,11 +666,12 @@ def _run(
     # so the second call is provably the first one's answer. Keyed by doc_id,
     # which is safe because every caller passes the `by_id` copy of a document.
     _resolutions: dict[str, tuple[list[CanonicalDocument], list[str]]] = {}
+    _index = MatchIndex(grounding_cfg, by_id)
 
     def _resolved(doc: CanonicalDocument) -> tuple[list[CanonicalDocument], list[str]]:
         cached = _resolutions.get(doc.doc_id)
         if cached is None:
-            cached = resolve_all(doc, grounding_cfg, by_id, first_seen)
+            cached = resolve_all(doc, grounding_cfg, by_id, first_seen, _index)
             _resolutions[doc.doc_id] = cached
         return cached
 
