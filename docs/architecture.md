@@ -1331,8 +1331,9 @@ match a pattern, so evidence that arrives run by run — a web article naming a
 product, a market report touching an application — can ground it without ever
 being enumerated up front. Rules live in the same grounding YAML, keyed
 `rules:`, and select owners by `for` (`type`, `system`, and/or `doc`, ANDed),
-candidates by `from.system`, and relevance by `match`: phrases with `{field}` (one per entry of a list field)
-placeholders filled from the owner's facets or the reserved `native_id`/`title`,
+candidates by `from.system`, and relevance by `match`: phrases with `{field}`
+placeholders (a list gives one phrase per entry; two lists in one phrase give none)
+filled from the owner's facets or the reserved `native_id`/`title`,
 matched case-insensitively on word boundaries against a candidate's title and
 text:
 
@@ -1804,6 +1805,8 @@ the findings.
 **Choosing documents is not new.** A grounding rule does it, so drift, the no-op
 rule and the review notes apply unchanged. `match: ["{phrases}"]` takes each
 entry of a list field as a phrase of its own, so one rule serves every brief.
+Select briefs with `for: {system: …}`: a rule's `for: {type: topic}` reads the
+source's own `type`, which `local_files` does not carry.
 Choosing by tag is deferred: with tags a model assigned, what a page is built
 from would rest on a model's judgement.
 
@@ -1820,9 +1823,11 @@ reading, not all of them. The synthesizer writes this record itself, before the
 review request exists, unlike every other sidecar. It is keyed by content and
 says nothing about the bundle, and a run that fails at the last document must not
 pay for the rest again. `reset` and a tombstone delete it. Editing `model` does
-not invalidate it, for the reason §7.3 gives.
+not invalidate it, for the reason §7.3 gives, nor does raising
+`max_source_chars`; `reset` does.
 
-**Citing.** Every paragraph, list item and table must cite. The model writes
+**Citing.** Every paragraph, list item and table must cite; a line ending in a
+colon that introduces a list, table or code block need not. The model writes
 `[^2]`; kbforge turns it into an OKF footnote whose label is the `id` of a
 `sources` entry (percent-encoded where markdown needs it) and renders the
 definition, a link to the cited concept. `sources` lists the brief and what the
@@ -1830,6 +1835,15 @@ page cites; what matched and was not cited is a review note. `_check_citations`
 (`okf-citations`) binds the footnotes in the file to `sources`. It proves that a
 claim names a real source, not that the source supports it: that is the
 reviewer's job, and the link is there to make it quick.
+
+The check and the renderer must agree on what is a citation, or a claim passes
+uncited or a link goes elsewhere. So a markdown parser decides, not patterns
+(`markdown-it-py`, part of the `llm` extra): matching patterns was tried, and
+random bodies kept finding pages the two read differently. The model is asked again
+for a definition of its own, raw HTML, an open code block, or a marker inside code.
+The law itself needs no parser, so it runs without the extra. A source's own `[^2]`
+reaches the writer as `(note 2)`, so a copied sentence cannot cite document 2 by
+accident.
 
 **Frame.** The title is the brief's, and `type` is `topic` unless the source says
 otherwise. What the brief asks and no document answers goes under `## Not

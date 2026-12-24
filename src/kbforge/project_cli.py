@@ -646,7 +646,7 @@ def _run_sources(project: Project, names: list[str]) -> int:
     ):
         print(
             "grounding rules are validated but inactive: no selected source's "
-            "synthesizer grounds; use synthesizer llm"
+            "synthesizer grounds; use synthesizer llm or topic"
         )
 
     width = max(len(s.name) for s in sources)

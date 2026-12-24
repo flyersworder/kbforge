@@ -108,3 +108,14 @@ def test_the_live_repro_keeps_run_ones_claims():
     merged = merge_summaries(parse_summary_md(summary_md(run1)), run3, {A})
     assert merged.claims_added == [A, B, C]
     assert merged.grounding_notes == run3.grounding_notes
+
+
+def test_a_body_too_long_for_a_forge_drops_notes_and_says_so():
+    """GitHub refuses a body over 65,536 characters, and a refused publish
+    commits nothing, so the next run would fail the same way."""
+    notes = [f"concepts/a/{n}/overview.md: {'x' * 200}" for n in range(1000)]
+    text = summary_md(ChangeSummary(claims_added=["a.md"], grounding_notes=notes))
+    assert len(text) < 65536 and "- a.md" in text and notes[0] in text
+    assert "more notes not shown" in text
+    short = summary_md(ChangeSummary(grounding_notes=notes[:3]))
+    assert "not shown" not in short

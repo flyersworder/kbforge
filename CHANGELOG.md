@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from every document its grounding rule matches, with a footnote citation on
   each claim (README, "Topic pages"). Documents too long for the prompt are read
   to the end instead of cut, and what was read is cached.
+- The `llm` extra now also installs `markdown-it-py` and `mdit-py-plugins`.
 - New core law `okf-citations`: a topic page's footnotes, its definitions and its
   `sources` must agree.
 
@@ -20,7 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A grounding rule's `{field}` accepts a list**, one phrase per entry. A list
   field used to drop the phrase, so a rule that named one matched nothing by it;
-  after upgrading it can match, and rebuild the concepts it now grounds.
+  after upgrading it can match, and rebuild the concepts it now grounds. Two list
+  fields in one phrase still drop it.
+- A review request names all documents one rule and phrase matched on one line, and
+  leaves out notes past 60,000 characters, saying how many: GitHub refuses a longer
+  body, and the next run then failed the same way.
 
 ## [0.18.0] - 2026-12-24
 

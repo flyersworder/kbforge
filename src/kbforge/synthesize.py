@@ -158,10 +158,11 @@ def _generated(fm: ConceptFrontmatter) -> dict:
 
 def label(doc_id: str) -> str:
     """The footnote label for a document: its doc_id, with only what cannot stand
-    in a label percent-encoded (whitespace, brackets, `^`, backslash, backtick)."""
+    in a label percent-encoded (whitespace, brackets, `^`, backslash, backtick, and
+    `|`, which ends a table cell)."""
     return "".join(
         "".join(f"%{b:02X}" for b in c.encode("utf-8"))
-        if c.isspace() or not c.isprintable() or c in "[]^\\`%"
+        if c.isspace() or not c.isprintable() or c in "[]^\\`%|"
         else c
         for c in doc_id
     )

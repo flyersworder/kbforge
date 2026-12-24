@@ -445,7 +445,8 @@ def _flag_mode(args: argparse.Namespace) -> int:
     if grounding_config.rules and not synthesizer_grounds(args.synthesizer):
         print(
             "grounding rules are validated but inactive: the "
-            f"{args.synthesizer} synthesizer does not ground; use --synthesizer llm"
+            f"{args.synthesizer} synthesizer does not ground; use "
+            "--synthesizer llm or topic"
         )
 
     try:

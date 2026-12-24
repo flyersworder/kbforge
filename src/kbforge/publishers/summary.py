@@ -22,6 +22,11 @@ _CLAIMS = ("claims_added", "claims_modified", "claims_removed")
 _NOTES = ("conflicts_flagged", "gaps_flagged", "grounding_notes")
 
 
+_MAX_BODY = 60_000
+"""GitHub refuses a body over 65,536 characters. A refused publish commits
+nothing, so the next run would build the same body and be refused again."""
+
+
 def summary_md(summary: ChangeSummary) -> str:
     # Residual gap, deliberately not papered over here: "Removed" renders the
     # changeset's view, but an adapter intersects removals with what is actually
@@ -36,9 +41,21 @@ def summary_md(summary: ChangeSummary) -> str:
         items = getattr(summary, field)
         if items:
             lines.append(f"## {label}")
-            lines += [f"- {i}" for i in items]
+            rendered = [f"- {i}" for i in items]
+            if field == "grounding_notes":
+                rendered = _that_fit(rendered, _MAX_BODY - sum(map(len, lines)))
+            lines += rendered
             lines.append("")
     return "\n".join(lines).rstrip() + "\n"
+
+
+def _that_fit(notes: list[str], room: int) -> list[str]:
+    for n, note in enumerate(notes):
+        room -= len(note) + 1
+        if room < 0:
+            left = f"- {len(notes) - n} more notes not shown, for length"
+            return [*notes[:n], left]
+    return notes
 
 
 def parse_summary_md(text: str) -> ChangeSummary:

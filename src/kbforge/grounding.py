@@ -122,18 +122,20 @@ def fills(template: str, owner: CanonicalDocument) -> list[str]:
     """The match phrases a template gives for `owner`: one, or one per entry when
     a `{field}` holds a list, so a topic brief can carry its own phrases. None at
     all when a field is missing or blank: matching an empty field would match
-    everything, so the template is dropped for this owner only."""
-    names = list(dict.fromkeys(_FIELD.findall(template)))
-    return [
-        phrase
-        for values in product(*(_values(owner, n) for n in names))
-        if (
-            phrase := _FIELD.sub(
-                lambda m, v=dict(zip(names, values, strict=True)): v[m.group(1)],
-                template,
-            )
-        ).strip()
+    everything, so the template is dropped for this owner only. The same when two
+    of its fields hold several values: every combination would be a phrase, and
+    each is searched for in every document."""
+    values = {n: _values(owner, n) for n in _FIELD.findall(template)}
+    if sum(len(v) > 1 for v in values.values()) > 1:
+        return []
+    phrases = [
+        _FIELD.sub(lambda m, c=combination: c[m.group(1)], template)
+        for combination in (
+            dict(zip(values, chosen, strict=True))
+            for chosen in product(*values.values())
+        )
     ]
+    return list(dict.fromkeys(p for p in phrases if p.strip()))
 
 
 def _applies(rule: GroundingRule, owner: CanonicalDocument) -> bool:
@@ -282,7 +284,9 @@ def resolve_all(
     # by resource_key, so two distinct doc_ids that happen to share one
     # resource (e.g. the same artifact mirrored under two systems) can both
     # come back matched here and must still collapse to one citation.
-    reasons: list[str] = []
+    # One note per rule and phrase, not per document: a page grounded in a dozen
+    # reports would otherwise fill the review request with near-identical lines.
+    reasons: dict[str, list[str]] = {}
     for doc_id, reason in matched:
         doc = by_id.get(doc_id)
         if doc is None or doc.deleted:
@@ -292,8 +296,9 @@ def resolve_all(
             continue
         seen.add(key)
         kept.append(doc)
-        reasons.append(reason)
-    return kept, notes + reasons + rule_notes
+        reasons.setdefault(reason.removesuffix(f" via {doc_id}"), []).append(doc_id)
+    grouped = [f"{why} via {', '.join(ids)}" for why, ids in reasons.items()]
+    return kept, notes + grouped + rule_notes
 
 
 def problems_for(cfg: GroundingConfig) -> list[str]:

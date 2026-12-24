@@ -8,87 +8,127 @@ document supports a claim, but never invent one."""
 from __future__ import annotations
 
 import re
+from functools import cache
+from typing import TYPE_CHECKING
 from urllib.parse import unquote
 
 from kbforge.models import ProposedChange
 from kbforge.related import link_target, link_text
 from kbforge.synthesize import concept_path, label
 
+if TYPE_CHECKING:
+    from markdown_it import MarkdownIt
+    from markdown_it.token import Token
+
 _REF = re.compile(r"\[\^([^\]\n]*)\]")
-_DEFINITION = re.compile(r"^ {0,3}\[\^([^\]\n]*)\]:.*$", re.MULTILINE)
-_NESTED_DEFINITION = re.compile(
+_NUMBERED = re.compile(r"\[\^(\d+)\]")
+_DEFINITION = re.compile(
     r"^[ \t]*(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]*)*\[\^[^\]\n]*\]:.*$", re.MULTILINE
 )
-"""Any line that renders as a definition, inside a quote or list item too. The
-first definition of a label wins, so one kbforge did not write replaces its link."""
-_FENCE = re.compile(r"^ {0,3}(`{3,}(?!.*`)|~{3,})")
-_CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)", re.DOTALL)
-_ITEM = re.compile(r"^\s*(?:[-*+]|\d{1,9}[.)])\s+")
-_NOT_A_CLAIM = re.compile(r"^ {0,3}(?:#{1,6}(?:\s|$)|<!--|(?:[-*_]\s*){3,}$)")
+"""Any line that could render as a definition, inside a quote, a list item or
+code too. The first definition of a label wins, so one kbforge did not write
+would replace its link."""
+_TRAILING = re.compile(r" {0,3}\[\^[^\]]*\]:")
+_NEWLINES = re.compile("\r\n?|[\v\f\x1c\x1d\x1e\x85\u2028\u2029]")
+_BREAK = re.compile(r"<br\s*/?>", re.IGNORECASE)
+_LISTED = ("bullet_list_open", "ordered_list_open", "table_open", "fence", "code_block")
 
 
-def _masked(text: str) -> str:
-    """`text` with code blanked out, every offset unchanged."""
-    out: list[str] = []
-    fence = ""
-    for line in text.splitlines(keepends=True):
-        mark = _FENCE.match(line)
-        blank = re.sub(r"\S", " ", line)
-        if fence:
-            out.append(blank)
-            if mark and mark[1].startswith(fence) and not line[mark.end() :].strip():
-                fence = ""
-        elif mark:
-            out.append(blank)
-            fence = mark[1]
-        else:
-            out.append(line)
-    return _CODE_SPAN.sub(lambda m: re.sub(r"\S", " ", m[0]), "".join(out))
+@cache
+def parser() -> MarkdownIt:
+    """Needs the `llm` extra, as everything that checks a model's body does."""
+    from markdown_it import MarkdownIt
+    from mdit_py_plugins.footnote import footnote_plugin
+
+    md = MarkdownIt("commonmark").enable("table")
+    return md.use(
+        footnote_plugin, inline=False, move_to_end=False, always_match_refs=True
+    )
 
 
 def strip_definitions(body: str) -> str:
-    """Drop definitions a model wrote: kbforge writes them."""
-    masked = _masked(body)
-    for m in reversed(list(_DEFINITION.finditer(masked))):
-        body = body[: m.start()] + body[m.end() :]
-    return body.strip()
+    """Drop the definitions a model wrote at the end: kbforge writes them. One
+    anywhere else may be a claim, and `check_markers` asks for it again."""
+    lines = _NEWLINES.sub("\n", body).split("\n")
+    while lines and (not lines[-1].strip() or _TRAILING.match(lines[-1])):
+        lines.pop()
+    return "\n".join(lines).strip("\n").rstrip()
 
 
-def _claims(body: str) -> list[str]:
-    """The blocks that must cite something: paragraphs, list items and tables.
-    Not headings, rules, code, or a line that only introduces a list."""
-    blocks: list[list[str]] = []
-    open_block = False
-    for line in _masked(body).splitlines():
-        if not line.strip() or _NOT_A_CLAIM.match(line):
-            open_block = False
-        elif _ITEM.match(line) or not open_block:
-            blocks.append([line.strip()])
-            open_block = True
-        else:
-            blocks[-1].append(line.strip())
-    texts = [" ".join(b) for b in blocks]
-    return [t for t in texts if not t.rstrip("*_ ").endswith(":")]
+def plain_notes(text: str) -> str:
+    """A source's own footnotes as words. The writer cites with the same syntax,
+    so a sentence copied with its `[^2]` would cite our document 2. A label that is
+    neither a number nor defined here is left alone: `[^a-z]` is a pattern."""
+    defined = {m[1] for m in re.finditer(r"\[\^([^\]\n]*)\]:", text)}
+    return _REF.sub(
+        lambda m: f"(note {m[1]})" if m[1].isdigit() or m[1] in defined else m[0], text
+    )
+
+
+def _cites(*tokens: Token) -> bool:
+    return any(c.type == "footnote_ref" for t in tokens for c in t.children or [])
+
+
+def _claims(tokens: list[Token]) -> list[tuple[str, bool]]:
+    """Every paragraph, list item text and table, and whether it cites. A line
+    ending in a colon that introduces a list, table or code is not a claim."""
+    out: list[tuple[str, bool]] = []
+    table: list[Token] | None = None
+    for i, token in enumerate(tokens):
+        if token.type == "table_open":
+            table = []
+        elif token.type == "table_close" and table is not None:
+            out.append((" | ".join(t.content for t in table), _cites(*table)))
+            table = None
+        elif token.type == "inline" and table is not None:
+            table.append(token)
+        elif token.type == "inline" and tokens[i - 1].type == "paragraph_open":
+            text = " ".join(token.content.split())
+            introduces = text.rstrip("*_ ").endswith((":", "："))
+            following = [t.type for t in tokens[i + 2 : i + 3]]
+            if not (introduces and following and following[0] in _LISTED):
+                out.append((text, _cites(token)))
+    return out
 
 
 def check_markers(body: str, documents: int) -> str | None:
-    """What is wrong with a model's citations, or None."""
-    masked = _masked(body)
-    if _NESTED_DEFINITION.search(masked):
+    """What is wrong with a model's citations, or None. A markdown parser decides
+    what is a citation, because a renderer will: a pattern that disagrees with it
+    lets a claim through uncited, or ships a marker that links nowhere."""
+    if _DEFINITION.search(body):
         return "write no footnote definitions ([^1]: ...); they are added for you."
-    found = _REF.findall(masked)
-    known = {str(n) for n in range(1, documents + 1)}
-    bad = sorted({m for m in found if m not in known})
-    if bad:
+    known = [str(n) for n in range(1, documents + 1)]
+    definitions = "\n".join(f"[^{n}]: x" for n in known)
+    tokens = parser().parse(f"{body}\n\n{definitions}\n")
+    ends = [i for i, t in enumerate(tokens) if t.type == "footnote_reference_open"]
+    if [tokens[i].meta["label"] for i in ends] != known:
+        return "a code block is never closed, or HTML runs to the end."
+    tokens = tokens[: ends[0]]
+    inline = [c for t in tokens for c in t.children or []]
+    if any(
+        t.type in ("html_block", "html_inline") and not _BREAK.fullmatch(t.content)
+        for t in [*tokens, *inline]
+    ):
+        return "write plain markdown: no HTML except <br>; write a bare < as &lt;."
+    found = [c.meta["label"] for c in inline if c.type == "footnote_ref"]
+    malformed = [
+        m[1]
+        for c in inline
+        if c.type == "text"
+        for m in _REF.finditer(c.content)
+        if m[1][:1].isdigit()
+    ]
+    if bad := sorted({m for m in [*found, *malformed] if m not in known}):
         listed = ", ".join(f"[^{m}]" for m in bad)
         return (
             f"{listed} is not a document. Cite with one number per marker, from "
             f"[^1] to [^{documents}]; for two documents write [^1][^2]."
         )
+    if len(found) != len(_NUMBERED.findall(body)):
+        return "a [^n] is inside code or escaped, where it cites nothing; move it out."
     if not found:
         return "the body cites nothing; end each claim with its document's [^n]."
-    bare = [t for t in _claims(body) if not _REF.search(t)]
-    if bare:
+    if bare := [text for text, cites in _claims(tokens) if not cites]:
         quoted = "; ".join(repr(t[:80]) for t in bare[:5])
         return (
             f"no citation in: {quoted}. Every paragraph, list item and table needs "
@@ -98,16 +138,16 @@ def check_markers(body: str, documents: int) -> str | None:
 
 
 def resolve_markers(body: str, doc_ids: list[str]) -> tuple[str, list[str]]:
-    """`[^n]` to `[^label]`, and the cited documents in order of appearance."""
+    """`[^n]` to `[^label]`, and the cited documents in order of appearance. Only
+    for a body `check_markers` passed: there, every `[^n]` is a citation."""
     cited: dict[str, None] = {}
-    parts: list[str] = []
-    at = 0
-    for m in _REF.finditer(_masked(body)):
+
+    def resolve(m: re.Match[str]) -> str:
         doc_id = doc_ids[int(m[1]) - 1]
         cited[doc_id] = None
-        parts += [body[at : m.start()], f"[^{label(doc_id)}]"]
-        at = m.end()
-    return "".join([*parts, body[at:]]), list(cited)
+        return f"[^{label(doc_id)}]"
+
+    return _NUMBERED.sub(resolve, body), list(cited)
 
 
 def definition(doc_id: str, title: str = "") -> str:
@@ -135,8 +175,14 @@ def with_citations(proposal: ProposedChange, titles: dict[str, str]) -> None:
         proposal.files[path] = f"{body}\n\n" + "\n".join(lines) + "\n"
 
 
+_LABEL = re.compile(r"[^\s/:]+:\S+")
+
+
 def footnotes(body: str) -> tuple[set[str], list[str]]:
-    """The labels a body refers to, and its definition lines in order."""
-    masked = _masked(body)
-    lines = [body[m.start() : m.end()] for m in _NESTED_DEFINITION.finditer(masked)]
-    return set(_REF.findall(_NESTED_DEFINITION.sub("", masked))), lines
+    """The labels a body refers to, and its definition lines in order. A label
+    kbforge writes is a doc_id, so anything else in `[^…]` is text: a title that
+    holds one, or a pattern in code."""
+    text = _NEWLINES.sub("\n", body)
+    lines = [m[0] for m in _DEFINITION.finditer(text)]
+    refs = set(_REF.findall(_DEFINITION.sub("", text)))
+    return {r for r in refs if _LABEL.fullmatch(r)}, lines

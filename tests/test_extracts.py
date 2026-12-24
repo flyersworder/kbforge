@@ -5,6 +5,7 @@ import pytest
 from kbforge.extracts import (
     Extract,
     delete_extracts,
+    disjoint,
     excerpt,
     passages,
     read_extracts,
@@ -78,3 +79,8 @@ def test_the_cache_answers_only_for_the_same_brief(tmp_path):
     delete_extracts(tmp_path, "t:x")
     delete_extracts(tmp_path, "t:x")
     assert not slot.exists()
+
+
+def test_overlapping_picks_are_counted_once():
+    assert disjoint([(0, 6), (0, 6), (2, 8)]) == [(0, 6), (6, 8)]
+    assert disjoint([(4, 6), (0, 9)]) == [(4, 6), (0, 4), (6, 9)]

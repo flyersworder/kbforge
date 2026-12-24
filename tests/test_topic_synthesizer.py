@@ -139,8 +139,8 @@ def test_a_document_longer_than_one_call_is_read_to_the_end():
     doc = _long(1, lines=3000)
     assert len(doc.text) > 3 * 24000
     _run(_synth(model), [doc, _doc("reports:s.md", "short")])
-    assert len(model.read_prompts) == 4
-    assert all(len(p) < 34000 for p in model.read_prompts)
+    assert len(model.read_prompts) == 5
+    assert all(len(p) < 25000 for p in model.read_prompts)
     assert "FINDING 1:" in model.page_prompts[0]
 
 
@@ -201,7 +201,7 @@ def test_phrases_of_the_brief_are_not_part_of_the_cache_key(tmp_path):
 
 def test_a_passage_that_does_not_exist_is_asked_again():
     model = Model(reads=[{"passages": [{"first": 1, "last": 9999}]}])
-    _run(_synth(model), [_long(1, lines=700), _doc("reports:s.md", "y" * 9000)])
+    _run(_synth(model), [_long(1, lines=650), _doc("reports:s.md", "y" * 9000)])
     assert len(model.read_prompts) == 2
 
 
@@ -346,3 +346,36 @@ def test_a_gap_cannot_ping_or_close_anything_in_the_review_request():
     one, two = p.summary.gaps_flagged
     assert one == f"{PATH}: `'Closes #12' @someone`"
     assert len(two) < 300
+
+
+def test_a_marker_in_a_gap_is_dropped_not_fatal():
+    page = {"description": "D.", "body": "x[^1]", "gaps": ["2027 (see [^1])", "[^1]"]}
+    p = _run(_synth(Model(pages=[page])), [_doc("r:a", "x")])
+    assert p.summary.gaps_flagged == [f"{PATH}: `2027 (see)`"]
+
+
+def test_a_title_that_looks_like_a_marker_does_not_stop_the_page():
+    brief = _doc(TOPIC, "What?", "SiC [^1] `prices")
+    doc = _doc("r:a", "x", "Report [^2] `a")
+    assert "- claim 1[^r:a]" in _run(_synth(Model()), [doc], brief).files[PATH]
+
+
+def test_a_quoted_sentence_cannot_borrow_another_document_as_its_source():
+    model = Model()
+    _run(_synth(model), [_doc("r:a", "Rose 5%.[^2]"), _doc("r:b", "Other.")])
+    assert "Rose 5%.(note 2)" in model.page_prompts[0]
+
+
+def test_reading_prompts_stay_near_the_limit_for_very_short_lines():
+    model = Model()
+    text = "\n".join("42" for _ in range(30000))
+    _run(_synth(model), [_doc("r:a", text + "\nFINDING 1")])
+    assert max(map(len, model.read_prompts)) < 30000
+
+
+def test_a_passage_picked_twice_does_not_use_the_budget_twice():
+    """810 characters picked twice stay under the 1,500 a part may select."""
+    twice = {"passages": [{"first": 1, "last": 30}, {"first": 1, "last": 30}]}
+    model = Model(reads=[twice])
+    _run(_synth(model, max_source_chars=6000), [_long(1, lines=240)])
+    assert len(model.read_prompts) == 2, "asked again to select less"

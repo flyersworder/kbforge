@@ -68,6 +68,9 @@ dev = [
 ]
 llm = [
     "pydantic-ai-slim[openai]>=2.13.0",
+    # `topic` checks a model's citations with the parser a renderer would use.
+    "markdown-it-py>=3",
+    "mdit-py-plugins>=0.5",
 ]
 
 # `kbforge-mcp` is a workspace sibling, not a dependency of `kbforge` -- it

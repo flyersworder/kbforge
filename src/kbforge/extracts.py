@@ -47,14 +47,16 @@ def passages(text: str) -> list[Span]:
 
 
 def windows(spans: list[Span], size: int) -> list[range]:
-    """Consecutive passages, grouped to fit `size` characters per call."""
+    """Consecutive passages, grouped to fit `size` characters per call, the number
+    each is shown with included."""
     out: list[range] = []
     first = used = 0
     for i, (a, b) in enumerate(spans):
-        if i > first and used + b - a > size:
+        need = b - a + len(f"[{i + 1}] \n")
+        if i > first and used + need > size:
             out.append(range(first, i))
             first, used = i, 0
-        used += b - a
+        used += need
     if spans:
         out.append(range(first, len(spans)))
     return out
@@ -67,6 +69,23 @@ def shares(demands: list[int], budget: int) -> list[int]:
     for left, i in enumerate(sorted(range(len(demands)), key=demands.__getitem__)):
         out[i] = min(demands[i], budget // (len(demands) - left))
         budget -= out[i]
+    return out
+
+
+def disjoint(picks: list[Span]) -> list[Span]:
+    """`picks` without what an earlier one already covers, so a passage picked
+    twice is paid for once."""
+    out: list[Span] = []
+    for pick in picks:
+        free = [pick]
+        for a, b in out:
+            free = [
+                part
+                for start, end in free
+                for part in ((start, min(end, a)), (max(start, b), end))
+                if part[0] < part[1]
+            ]
+        out += free
     return out
 
 

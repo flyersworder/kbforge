@@ -108,7 +108,7 @@ def test_template_fields():
     assert template_fields("a}") is None
 
 
-from kbforge.grounding import fills, rule_matches  # noqa: E402
+from kbforge.grounding import fills, resolve_all, rule_matches  # noqa: E402
 
 
 def _doc(doc_id, title="T", text="", structured=None, deleted=False):
@@ -401,9 +401,6 @@ def test_first_seen_writes_leave_no_temp_files(tmp_path: Path):
     assert [p.suffix for p in (tmp_path / FIRST_SEEN_DIR).iterdir()] == [".json"]
 
 
-from kbforge.grounding import resolve_all  # noqa: E402
-
-
 def test_without_rules_resolve_all_is_resolve():
     owner = _doc("sql:A")
     target = _doc("web:x")
@@ -508,3 +505,22 @@ def test_a_list_field_fills_one_phrase_per_entry():
     blank = owner.model_copy(update={"structured": {"phrases": ["", " ", None]}})
     assert fills("{phrases} for {title}", blank) == []
     assert fills("plain", owner) == ["plain"]
+
+
+def test_two_list_fields_in_one_phrase_do_not_multiply():
+    many = [str(n) for n in range(50)]
+    owner = PRODUCT.model_copy(update={"structured": {"a": many, "b": many}})
+    assert fills("{a} {b}", owner) == []
+    twice = PRODUCT.model_copy(update={"structured": {"a": ["x", "x", "y"]}})
+    assert fills("{a}", twice) == ["x", "y"]
+
+
+def test_documents_matched_by_one_phrase_share_one_note():
+    docs = [_doc(f"web:{n}", text="The IMC300 is here.") for n in ("a", "b", "c")]
+    cfg = _cfg(_rule(match=["{native_id}"], newest=5))
+    kept, notes = resolve_all(PRODUCT, cfg, _by_id(PRODUCT, *docs), {})
+    assert len(kept) == 3
+    assert notes == [
+        "concepts/sql/IMC300/overview.md: grounded by rule 1 "
+        "('{native_id}' = 'IMC300') via web:a, web:b, web:c"
+    ]

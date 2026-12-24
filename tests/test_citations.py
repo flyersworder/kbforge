@@ -1,14 +1,23 @@
 """Footnote citations (architecture.md §7.6): labels, the gate on what a model
 wrote, and the definitions kbforge writes itself."""
 
+import random
+import re
 from datetime import UTC, datetime
 
 import pytest
 
+pytest.importorskip("mdit_py_plugins")
+
+from markdown_it import MarkdownIt
+from mdit_py_plugins.footnote import footnote_plugin
+
 from kbforge.citations import (
     check_markers,
+    definition,
     footnotes,
     label,
+    plain_notes,
     resolve_markers,
     strip_definitions,
     with_citations,
@@ -76,9 +85,9 @@ def test_cited_bodies_pass(body):
         ("Prices fell.[^r1.md]", "[^r1.md]"),
         ("Fell.[^1]\n\nAnd this is made up.", "And this is made up."),
         ("Look:\n\n- one[^1]\n- two is bare", "two is bare"),
-        ("Fell.[^1]\n\n| a |\n|---|\n| bare |", "| a |"),
+        ("Fell.[^1]\n\n| a |\n|---|\n| bare |", "a | bare"),
         ("Fell.[^1]\n### Head\nbare line", "bare line"),
-        ("It is `code[^1]` only.", "cites nothing"),
+        ("It is `code[^1]` only.", "inside code"),
     ],
 )
 def test_uncited_or_unknown_is_named(body, problem):
@@ -90,11 +99,11 @@ def test_definitions_a_model_writes_are_dropped():
     assert strip_definitions(body) == "Fell.[^1]"
 
 
-def test_markers_become_labels_outside_code_only():
+def test_markers_become_labels():
     text, cited = resolve_markers(
-        "A[^2] b[^1] c[^2] `z[^1]`", ["reports:a b.md", "reports:c.md"]
+        "A[^2] b[^1] c[^2] `[^a-z]`", ["reports:a b.md", "reports:c.md"]
     )
-    assert text == "A[^reports:c.md] b[^reports:a%20b.md] c[^reports:c.md] `z[^1]`"
+    assert text == "A[^reports:c.md] b[^reports:a%20b.md] c[^reports:c.md] `[^a-z]`"
     assert cited == ["reports:c.md", "reports:a b.md"]
 
 
@@ -197,3 +206,121 @@ def test_a_line_with_backticks_later_on_opens_no_code_block():
     """CommonMark: a backtick fence's info string holds no backtick."""
     body = "Claim.[^1]\n\n```a `b\n\nUncited claim."
     assert "Uncited claim" in (check_markers(body, 1) or "")
+
+
+FORGED = "[^1]: [Elsewhere](https://example.invalid)"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        f"Claim.[^1]\r{FORGED}\rMore.[^1]",
+        f"- item[^1]\n\n  ```\n  code\n\nClaim.[^1]\n\n{FORGED}\n\nMore.[^1]",
+        f"Claim `a[^1]\n\n{FORGED}\n\nb` more.[^1]",
+        f"Claim.[^1]\n\n```\n{FORGED}\n```\n\nMore.[^1]",
+    ],
+)
+def test_no_line_shaped_like_a_definition_passes(body):
+    """Even in code: where a code block ends is the renderer's call, not ours."""
+    cleaned = strip_definitions(body)
+    assert "definition" in (check_markers(cleaned, 1) or "")
+    assert footnotes(body)[1]
+
+
+def test_definitions_at_the_end_are_dropped_and_a_claim_is_not():
+    assert strip_definitions(f"Claim.[^1]\n\n{FORGED}\n") == "Claim.[^1]"
+    body = strip_definitions("[^1]: SiC fell 3%.\n\nMore.[^1]")
+    assert "SiC fell 3%." in body and check_markers(body, 1)
+
+
+@pytest.mark.parametrize(
+    ("body", "problem"),
+    [
+        ("Fell.[^1]\n\nIt collapses, says everyone:", "says everyone"),
+        ("Collapses, says everyone:\n\nFell.[^1]", "says everyone"),
+        ("Fell.[^1]\n\n<!-- x --> It collapses.", "HTML"),
+        ("It collapses. <!-- [^1] -->", "HTML"),
+        ("Fell.[^1]\n\n<!--", "HTML"),
+        ("Fell.[^1]\n\n<pre>", "HTML"),
+        ("- `a rose[^2]\n- `b rose[^1]\n\n`x[^2]`", "inside code"),
+        ("Fell.[^1]\n\n`It collapses.`", "It collapses."),
+        ("Fell.[^1]\n\n- ```\n  a\n  ```\n  It collapses.", "It collapses."),
+        ("Fell.[^1]\n\n```\ncode", "never closed"),
+        ("Fell \\[^1].", "inside code"),
+        ("Fell.[^1]\n\n<div>\nRose.[^2]", "HTML"),
+        ("Fell.[^1] See `a\nRose.[^2] b`", "inside code"),
+        ("Intro:\n\n   ~~~\n\nFell.[^1]", "never closed"),
+        ("Fell.[^1]\n> It collapses.", "It collapses."),
+        ("> Fell.[^1]\n>\n> It collapses.", "It collapses."),
+    ],
+)
+def test_a_claim_cannot_hide_from_the_check(body, problem):
+    assert problem in (check_markers(body, 2) or "")
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "主要结论：\n\n- 价格下降[^1]",
+        "In numbers:\n\n| a |\n|---|\n| 1[^1] |",
+        "- By region:\n  - EU[^1]\n  - US[^2]",
+        "Run this:\n\n```\nkbforge run\n```\n\nDone.[^1]",
+        "A line<br>break, <https://x.invalid> and <5%.[^1]",
+        "> Quoted:\n>\n> - a[^1]\n> - b[^2]",
+        "1. One[^1]\n\n   ```\n   code\n   ```\n\n2. Two[^2]",
+    ],
+)
+def test_a_line_that_introduces_something_needs_no_citation(body):
+    assert check_markers(body, 2) is None
+
+
+def test_what_kbforge_writes_itself_is_not_read_as_a_citation():
+    body = "\n# SiC [^1] `prices\n\nFell.[^r:a]\n\n`[^:/]+` \\[^2\\]\n"
+    refs, lines = footnotes(body)
+    assert (refs, lines) == ({"r:a"}, [])
+
+
+def test_a_source_s_own_footnotes_reach_the_writer_as_words():
+    text = "Rose 5%.[^2] See [^note-a].\n\n`[^a-z]+` and `x[^3]`\n\n[^note-a]: Why."
+    assert plain_notes(text) == (
+        "Rose 5%.(note 2) See (note note-a).\n\n`[^a-z]+` and `x(note 3)`\n\n"
+        "(note note-a): Why."
+    )
+
+
+def test_a_pipe_in_an_id_does_not_split_a_table_cell():
+    assert label("n:a|b.md") == "n:a%7Cb.md"
+
+
+ATOMS = [
+    *("Fell.[^1]", "Rose.[^2]", "BARE", "BARE:", "[^1]", "[^2]: evil", "[^1]: evil"),
+    *("`", "``", "```", "~~~", "`a`", "\\", "<!--", "-->", "<div>", "<b>", "&#96;"),
+    *("|", "| a |", "|---|", "# H", "---", "===", ">", "> ", "- ", "1. ", "  "),
+    *("    ", "\t", "\r", "\u2028", "**", "[", "](/y)"),
+]
+
+
+def test_a_renderer_agrees_with_every_body_that_passes():
+    """The check and the reader's renderer must see the same page. Random bodies
+    found more disagreements here than reading the code did."""
+    rng = random.Random(44)
+    md = MarkdownIt("commonmark").enable("table").use(footnote_plugin)
+    passed = 0
+    for _ in range(12000):
+        parts = [
+            rng.choice(ATOMS) + rng.choice(["\n", "\n\n", " ", ""])
+            for _ in range(rng.randint(2, 10))
+        ]
+        body = strip_definitions("".join(parts) + "\n\nEnd.[^1]")
+        if check_markers(body, 2):
+            continue
+        passed += 1
+        text, cited = resolve_markers(body, ["r:a", "r:b"])
+        page = "\n".join(["# T\n", text, "", *(definition(i, i) for i in cited)])
+        html, _, notes = md.render(page).partition('<section class="footnotes">')
+        assert notes.count('href="/concepts/') == len(cited), body
+        assert "evil" not in notes and "[^r:" not in html, body
+        for paragraph in re.findall(r"<p>(.*?)</p>\s*(<\w+)?", html, re.DOTALL):
+            bare = "BARE" in paragraph[0] and "footnote-ref" not in paragraph[0]
+            assert not bare or paragraph[0].rstrip("* ").endswith(":"), body
+    assert passed > 200

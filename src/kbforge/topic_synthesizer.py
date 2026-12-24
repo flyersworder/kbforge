@@ -18,7 +18,13 @@ from typing import TYPE_CHECKING, Any
 from pydantic import BaseModel, Field
 
 from kbforge import extracts
-from kbforge.citations import check_markers, resolve_markers, strip_definitions
+from kbforge.citations import (
+    check_markers,
+    parser,
+    plain_notes,
+    resolve_markers,
+    strip_definitions,
+)
 from kbforge.extracts import Extract, Span
 from kbforge.llm_synthesizer import (
     LLMConfig,
@@ -60,7 +66,8 @@ _WRITE = (
     "Return `body`: markdown, without a title heading. Every paragraph, list item "
     "and table must cite the documents it rests on, with a marker right after the "
     "claim: [^1] for document 1, [^1][^3] for two. Do not write footnote "
-    "definitions or a list of sources; they are added for you.\n"
+    "definitions or a list of sources; they are added for you. Use ## headings and "
+    "plain markdown, no HTML.\n"
     "Return `description`: ONE plain sentence on one line saying what the page "
     "covers, without markers.\n"
     "Return `gaps`: what the brief asks for that no document answers, one short "
@@ -70,6 +77,7 @@ _WRITE = (
 
 _DESCRIPTION_MAX = 240
 _GAP_MAX = 200
+_MARKER = re.compile(r"\s*\[\^[^\]]*\]")
 _TAG = re.compile(r"<(?=\s*/?\s*document)", re.IGNORECASE)
 _NO_MATCH = "No document in this knowledge base matches this topic yet."
 _NOTHING_SAID = "No matching document says anything on this topic yet."
@@ -145,6 +153,13 @@ class TopicSynthesizer:
             model,
             thinking=False,
         )
+        try:
+            parser()  # now, not after the reading calls are paid for
+        except ImportError as exc:
+            raise ImportError(
+                "the topic synthesizer requires the LLM extra: "
+                "pip install 'kbforge[llm]'"
+            ) from exc
         self.reader.output_validator(self._check_selection)
         self.writer.output_validator(self._check_page)
 
@@ -165,6 +180,7 @@ class TopicSynthesizer:
                     f"run from {numbers.start + 1} to {numbers.stop}, first <= last"
                 )
             picks.append((spans[r.first - 1][0], spans[r.last - 1][1]))
+        picks = extracts.disjoint(picks)
         size = sum(end - start for start, end in picks)
         if size > ctx.deps.limit and not ctx.last_attempt:
             raise ModelRetry(
@@ -289,7 +305,11 @@ class TopicSynthesizer:
         problem = problem or check_markers(body, ctx.deps)
         if problem:
             raise ModelRetry(problem)
-        gaps = [g for gap in out.gaps if (g := " ".join(gap.split())[:_GAP_MAX])]
+        gaps = [
+            g
+            for gap in out.gaps
+            if (g := " ".join(_MARKER.sub("", gap).split())[:_GAP_MAX])
+        ]
         return TopicPage(description=description, body=body, gaps=gaps)
 
     def _prompt(
@@ -307,7 +327,9 @@ class TopicSynthesizer:
         for n, (doc, text) in enumerate(material, 1):
             facets = "".join(f"{k}: {v}\n" for k, v in _facets(doc.structured).items())
             inside = f"Title: {doc.title}\n{facets[:1000]}\n{text}"
-            parts.append(f'<document n="{n}">\n{_untagged(inside)}\n</document>')
+            parts.append(
+                f'<document n="{n}">\n{_untagged(plain_notes(inside))}\n</document>'
+            )
         return "\n\n".join(parts)
 
     def _page(
@@ -357,7 +379,10 @@ class TopicSynthesizer:
             docs = (grounding or {}).get(brief.doc_id, [])
             path = concept_path(brief.doc_id)
             if not docs:
-                notes.append(f"{path}: no document matches this topic")
+                notes.append(
+                    f"{path}: no document matches this topic; check that a "
+                    "grounding rule selects it and what its phrases are"
+                )
             written = self._page(brief, docs, notes) if docs else None
             kind = brief.structured.get("type") or "topic"
             brief = brief.model_copy(
