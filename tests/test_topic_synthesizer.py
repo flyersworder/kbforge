@@ -13,6 +13,7 @@ from pydantic_ai.messages import ModelResponse, ToolCallPart  # noqa: E402
 from pydantic_ai.models.function import AgentInfo, FunctionModel  # noqa: E402
 from pydantic_ai.profiles import ModelProfile  # noqa: E402
 
+from kbforge import extracts  # noqa: E402
 from kbforge.citations import with_citations  # noqa: E402
 from kbforge.llm_synthesizer import LLMConfig, SynthesisError  # noqa: E402
 from kbforge.models import CanonicalDocument, ChangeSet, ResourceAnchor  # noqa: E402
@@ -141,6 +142,28 @@ def test_a_document_longer_than_one_call_is_read_to_the_end():
     assert len(model.read_prompts) == 4
     assert all(len(p) < 34000 for p in model.read_prompts)
     assert "FINDING 1:" in model.page_prompts[0]
+
+
+def test_a_tight_budget_keeps_the_best_of_every_part():
+    """Not the first parts whole: the end of a long report is where findings are."""
+    doc = _long(1)
+    spans = extracts.passages(doc.text)
+    parts = extracts.windows(spans, 2000)
+    assert len(parts) >= 5
+    reads = [
+        {
+            "passages": [
+                {"first": w.start + 1, "last": w.start + 1},
+                {"first": w.start + 2, "last": min(w.start + 16, w.stop)},
+            ]
+        }
+        for w in parts
+    ]
+    model = Model(reads=reads)
+    p = _run(_synth(model, max_source_chars=2000), [doc])
+    assert "extracts cut to fit" in _notes(p)
+    for w in parts:
+        assert doc.text[slice(*spans[w.start])].strip() in model.page_prompts[0]
 
 
 def test_an_unchanged_document_is_not_read_again(tmp_path):

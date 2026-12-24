@@ -505,4 +505,6 @@ def test_a_list_field_fills_one_phrase_per_entry():
     assert fills("{phrases}", owner) == ["SiC MOSFET", "800", "GaN"]
     assert fills("{phrases} for {title}", owner)[0] == "SiC MOSFET for SiC"
     assert fills("{missing}", owner) == []
+    blank = owner.model_copy(update={"structured": {"phrases": ["", " ", None]}})
+    assert fills("{phrases} for {title}", blank) == []
     assert fills("plain", owner) == ["plain"]
