@@ -383,20 +383,39 @@ def _execute(call: Callable[[], Any], connector_name: str) -> Outcome:
 
 
 OWNERSHIP_HINT = (
-    "hint: a system belongs to one source. Fetch it from only one of them "
-    "(the owner releases it on its next run without it), or move one to a "
-    "project of its own."
+    "hint: a system belongs to one source. Give this one its own 'system' if its "
+    "connector takes one in 'config', or move it to a project of its own."
 )
 
 
-def _hint(result: object) -> list[str]:
-    """The way out of a `[source-ownership]` abort, which `reset` is not:
+def _hint(result: object, name: str) -> list[str]:
+    """The way out of an abort `run()` alone cannot phrase, since it does not
+    know source names. `reset` is not the way out of `[source-ownership]`:
     resetting the owner only lets it claim the system again."""
-    if isinstance(result, Aborted) and any(
-        f.law == "source-ownership" for f in result.failures
-    ):
+    laws = {f.law for f in result.failures} if isinstance(result, Aborted) else set()
+    if "source-ownership" in laws:
         return [OWNERSHIP_HINT]
+    if "source-system-changed" in laws:
+        return [
+            f"hint: put the old system back, or run `kbforge reset {name}` and "
+            "then run again to propose its documents under the new one."
+        ]
     return []
+
+
+def _config_changed(rs: ResolvedSource, old: SourceEntry | None) -> bool:
+    return old is not None and (
+        old.digest != instance_key(rs.config) or old.connector != rs.connector_name
+    )
+
+
+def _previous_systems(rs: ResolvedSource, old: SourceEntry | None) -> frozenset[str]:
+    """What `rs` fetched before its config changed; empty if it did not. An
+    unchanged source may report a different system from run to run: a connector
+    spanning several fetches only the ones with news."""
+    if old is None or not _config_changed(rs, old):
+        return frozenset()
+    return frozenset(old.systems)
 
 
 def _record(
@@ -404,18 +423,23 @@ def _record(
 ) -> SourceEntry:
     """What a run records for `rs` once it ends in `result`: a NoOp or a
     Published, or a plan's NoOp or Planned, which plan keeps in memory only.
-    An empty fetch reports no systems, so the old ones stand."""
+    An empty fetch reports no systems, so the old ones stand, and so does the
+    config they were fetched with: recording the new one beside them would hide
+    a changed system from the next run that does fetch something."""
     assert isinstance(result, (NoOp, Published, Planned))
     old = entries.get(rs.name)
+    published = (
+        _now()
+        if isinstance(result, Published)
+        else (old.last_published if old else None)
+    )
+    if old is not None and old.systems and not result.systems:
+        return old.model_copy(update={"last_published": published})
     return SourceEntry(
         connector=rs.connector_name,
         digest=instance_key(rs.config),
-        systems=sorted(result.systems) or (old.systems if old else []),
-        last_published=(
-            _now()
-            if isinstance(result, Published)
-            else (old.last_published if old else None)
-        ),
+        systems=sorted(result.systems),
+        last_published=published,
     )
 
 
@@ -464,6 +488,7 @@ def _plan_sources(project: Project, names: list[str]) -> int:
                 links_config=rs.links_config,
                 foreign_systems=frozenset(owners),
                 owners=owners,
+                previous_systems=_previous_systems(rs, planned.get(rs.name)),
                 check_open_requests=not rs.publisher_problems,
             ),
             rs.connector_name,
@@ -476,7 +501,7 @@ def _plan_sources(project: Project, names: list[str]) -> int:
         elif isinstance(result, Planned):
             lines = _planned_lines(result)
         else:
-            lines = outcome.lines + _hint(result)
+            lines = outcome.lines + _hint(result, rs.name)
             if outcome.code != 0:
                 code = 1
         for line in lines:
@@ -550,12 +575,8 @@ def _run_sources(project: Project, names: list[str]) -> int:
     code = 0
     for rs in sources:
         prefix = f"{rs.name:<{width}}  "
-        digest = instance_key(rs.config)
         old = entries.get(rs.name)
-        changed = old is not None and (
-            old.digest != digest or old.connector != rs.connector_name
-        )
-        if changed:
+        if _config_changed(rs, old):
             # Not a pointer to `reset`: by the time a reader acts on this,
             # the run has recorded the new digest, so `reset` would find the
             # new slots and wipe this source's mirror documents.
@@ -583,11 +604,12 @@ def _run_sources(project: Project, names: list[str]) -> int:
                 links_config=rs.links_config,
                 foreign_systems=foreign,
                 owners=owners,
+                previous_systems=_previous_systems(rs, entries.get(rs.name)),
             ),
             rs.connector_name,
         )
         result = outcome.result
-        for line in outcome.lines + _hint(result):
+        for line in outcome.lines + _hint(result, rs.name):
             print(f"{prefix}{line}")
         if outcome.code != 0:
             code = 1

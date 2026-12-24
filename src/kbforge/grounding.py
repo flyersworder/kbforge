@@ -10,15 +10,14 @@ own sources would be choosing its own provenance."""
 from __future__ import annotations
 
 import json
-import os
 import re
-import tempfile
 from datetime import UTC, date, datetime
 from pathlib import Path
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
+from kbforge.atomic import write_text_atomic
 from kbforge.mirror import slot_key
 from kbforge.models import CanonicalDocument, resource_key
 from kbforge.synthesize import concept_path
@@ -428,25 +427,8 @@ def read_sidecar(mirror: Path, doc_id: str) -> dict[str, str] | None:
 
 
 def write_atomic(path: Path, payload: dict) -> None:
-    """Through a unique temp file in the same directory, so a process killed
-    mid-write leaves the old file or the new one, never a truncated one, and two
-    writers on the shared mirror never `os.replace` each other's half-written
-    file."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    # A unique temp name, not `<slot>.json.tmp`: a fixed one is the same path for
-    # every writer, so two runs on the shared mirror can `os.replace` each
-    # other's half-written file into the live slot — defeating the atomicity the
-    # temp file is here for. The finally-unlink covers the crash-between case,
-    # which would otherwise leave an orphan invisible to glob queries like
-    # `*.json` used by `has_sidecars`, `load_first_seen`, and `delete_sidecar`.
-    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=path.name, suffix=".tmp")
-    tmp = Path(tmp_name)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(json.dumps(payload, sort_keys=True))
-        os.replace(tmp, path)
-    finally:
-        tmp.unlink(missing_ok=True)
+    """A sidecar's JSON, written whole or not at all."""
+    write_text_atomic(path, json.dumps(payload, sort_keys=True))
 
 
 def write_sidecar(mirror: Path, doc_id: str, recorded: dict[str, str]) -> None:

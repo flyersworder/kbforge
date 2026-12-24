@@ -314,6 +314,7 @@ def run(
     links_config: LinksConfig | None = None,
     foreign_systems: frozenset[str] = frozenset(),
     owners: Mapping[str, str] | None = None,
+    previous_systems: frozenset[str] = frozenset(),
 ) -> NoOp | Aborted | Published | Waiting:
     synthesizer = synthesizer or StubSynthesizer()
     outcome = _run(
@@ -329,6 +330,7 @@ def run(
         links_config=links_config,
         foreign_systems=foreign_systems,
         owners=owners,
+        previous_systems=previous_systems,
         grounds=getattr(synthesizer, "grounds", False),
         until_synthesis=False,
         check_open_requests=True,
@@ -351,6 +353,7 @@ def plan(
     links_config: LinksConfig | None = None,
     foreign_systems: frozenset[str] = frozenset(),
     owners: Mapping[str, str] | None = None,
+    previous_systems: frozenset[str] = frozenset(),
     check_open_requests: bool = True,
 ) -> NoOp | Aborted | Waiting | Planned:
     """What `run()` would do now: `run()`'s own body, stopped before synthesis
@@ -372,6 +375,7 @@ def plan(
         links_config=links_config,
         foreign_systems=foreign_systems,
         owners=owners,
+        previous_systems=previous_systems,
         grounds=grounds,
         until_synthesis=True,
         check_open_requests=check_open_requests,
@@ -394,6 +398,7 @@ def _run(
     links_config: LinksConfig | None,
     foreign_systems: frozenset[str],
     owners: Mapping[str, str] | None,
+    previous_systems: frozenset[str],
     grounds: bool,
     until_synthesis: bool,
     check_open_requests: bool,
@@ -460,6 +465,34 @@ def _run(
     ]
     if ownership:
         return Aborted(failures=ownership)
+
+    # A source whose config edit moved it to another system. Absence never
+    # implies deletion (§4.2), so nothing would ever update or remove what it
+    # published under the old one. Only a complete move counts: `previous_systems`
+    # is set only after a config change, which starts a full fetch, and one that
+    # still reports any old system has not left it.
+    if (
+        previous_systems
+        and reported_systems
+        and not (previous_systems & reported_systems)
+    ):
+        now, before = (
+            ", ".join(f"'{s}'" for s in sorted(systems))
+            for systems in (reported_systems, previous_systems)
+        )
+        return Aborted(
+            failures=[
+                Failure(
+                    law="source-system-changed",
+                    concept_path=min(reported_systems),
+                    message=(
+                        f"this source now fetches system {now}, but its earlier "
+                        f"documents are recorded under {before}, where nothing "
+                        "would update or remove them"
+                    ),
+                )
+            ]
+        )
 
     grounding_cfg = grounding_config or GroundingConfig()
     # Expanded once: symmetric reverses are what let B's run find A's entry.

@@ -1610,8 +1610,9 @@ holds <path>; nothing was read or written.` The lock sits beside the mirror,
 not in it, because the mirror code owns that directory. The OS releases it
 when the process dies, so there is no stale file to clean up, and the file is
 never deleted, since unlinking races a waiter that already opened it. `status`
-only reads and takes no lock. The lock removes overlap between kbforge runs,
-not torn writes: a crash mid-`commit` can still leave a torn mirror slot.
+only reads and takes no lock. The lock removes overlap between kbforge runs; a
+crash mid-`commit` is covered separately, by replacing each mirror slot whole
+(`atomic.py`), so it leaves some slots old and some new but never a torn one.
 
 kbforge owns no scheduler, so a webhook may trigger a run, and the lock is what
 makes that safe. A change notification is a hint that a run may be worthwhile,
@@ -1624,9 +1625,10 @@ server has no change channel), and "no events" looks the same as "no
 changes". Debounce and retry are the receiver's: the lock turns a stampede into
 exit-3 refusals, not a queue, and the right window depends on the source.
 
-**Ownership.** `local_files` and `git_commits` hard-code their `system`, so two
-such sources would share one doc_id namespace and one sync branch, and `reset`,
-which selects mirror documents by system, would remove both. `run()` takes
+**Ownership.** Two sources reporting one `system` (two `local_files` sources
+that leave it at its default, say) would share one doc_id namespace and one sync
+branch, and `reset`, which selects mirror documents by system, would remove
+both. `run()` takes
 `foreign_systems` and `owners`, checked right after the fetch contract and
 before the diff and both no-op gates: a fetched document whose `anchor.system`
 is foreign aborts with `[source-ownership]`, committing nothing and saving no
@@ -1634,18 +1636,34 @@ cursor. So does an empty fetch whose prior cursor names a foreign system,
 since those are the systems the run reports and `sources.json` would record.
 Project mode passes the systems `sources.json` records for every other source
 still in the file, as each earlier source in the same invocation rewrote its
-record: an owner that stops fetching a system frees it for a later source.
+record: an owner that stops fetching one of its systems frees it for a later
+source.
 `plan` makes the same rewrites in memory, so it agrees with `run`. A name no
 longer in the file owns nothing, because a renamed source keeps its config,
 and so its cursor, and must not be blocked by its old name. Flag mode passes
-nothing and is unchanged. The abort is followed by a `hint:` line: fetch the
-system from one source only, or move one to a project of its own. `reset` is
-not the way out; resetting the owner only lets it claim the system again.
+nothing and is unchanged. The abort is followed by a `hint:` line: give the
+source its own `system`, or move it to a project of its own. `reset` is not the
+way out; resetting the owner only lets it claim the system again.
+
+**Changing a system.** A config edit that moves a source to another system
+changes every doc_id, and the documents recorded under the old one would stay in
+the mirror with nothing to update or tombstone them. `run()` takes
+`previous_systems`, and aborts with `[source-system-changed]` when the fetch
+reports none of them. Project mode passes the systems `sources.json` records,
+and only when the config changed since: an unchanged connector spanning several
+systems may report a different one each run. Here `reset` *is* the way out, and
+the `hint:` says so: it forgets the old system's documents, and because bundle
+paths leave the system out, the next run proposes the same paths under the new
+one. A source renamed in the same edit has no record to compare, and flag mode
+keeps none; there the bundle-path collision check stops the run whenever a path
+is unchanged.
 
 **`sources.json`.** `<state_dir>/state/sources.json`, written atomically and
 only by project mode, after a source's `NoOp` or `Published`, records per
 source name the connector and slot digest it last ran with, the systems its
-last run fetched and when it last published. Ownership reads the systems. `run`
+last run fetched and when it last published. A run that reports no system leaves
+all but the last of these as they were, so an empty fetch cannot hide a changed
+system from the next one. Ownership reads the systems. `run`
 compares the digest to print `note: config changed since the last run;
 starting from a fresh cursor (the old one stays in state/, unused).`, which is
 today's behavior made visible. It does not suggest `reset`: the run has
@@ -1693,7 +1711,6 @@ the mirror and the source alike.
 
 **Deferred**:
 
-- Atomic mirror writes (`commit` writes slots in place).
 - Keying slots by `system` rather than a config digest, so editing a source's
   config keeps its cursor. The digest is what makes migration free today.
 - Auto-filling a connector's `system` from the source name.
@@ -1800,6 +1817,5 @@ longer interleave over one mirror.
    validator or observer seam. Nothing has asked for it yet.
 
 Open items: attachment/binary handling in the mirror (object store vs git), a
-`SynthesizerSpec` decision (keep closed vs open cautiously), async fetch (likely
-`anyio` — cheap early, painful to retrofit), and atomic mirror writes — the
-lock removes overlap, but a crash mid-`commit` can still tear a slot.
+`SynthesizerSpec` decision (keep closed vs open cautiously), and async fetch
+(likely `anyio` — cheap early, painful to retrofit).

@@ -121,11 +121,17 @@ sources:                            # run in this order
   grounding: {...}, rules: [...] }`.
 - **Put a source others ground on first**, so their rebuilds land in the same
   run rather than the next.
-- **A system belongs to one source.** `local_files` and `git_commits` each emit
-  one fixed system, so point one `local_files` source at a common parent; a
-  second aborts with `[source-ownership] ... system 'local_files' is already
-  owned by source 'docs'`, then a `hint:` line on the way out. Two sources
-  that need the same system go in separate projects.
+- **A system belongs to one source.** It prefixes every `doc_id`
+  (`handbook:leave.md`) and names the sync branch. `local_files` and
+  `git_commits` default to their own name, so give a second folder or repo its
+  own: `config: { path: ./notes, system: notes }`. Without it the second aborts
+  with `[source-ownership]`. Two sources holding the same relative path
+  (`readme.md` in both) still collide, because bundle paths leave the system out.
+- **Changing a source's `system` needs a reset.** `run` refuses the change with
+  `[source-system-changed]`, since the documents recorded under the old system
+  would never be updated again. Merge or close its open request, run `kbforge
+  reset SOURCE`, then `run`, and rename the system in `links.yaml` and
+  `grounding.yaml`.
 - **One run at a time per mirror.** `run`, `plan`, `redo` and `reset` hold
   `run.lock`; a second exits 3: `Locked: another kbforge run holds
   …/.kbforge/run.lock; nothing was read or written.`

@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
+from kbforge.atomic import write_text_atomic
 from kbforge.models import CanonicalDocument, ChangeSet
 
 
@@ -70,11 +71,13 @@ def diff(mirror: Path, docs: list[CanonicalDocument]) -> ChangeSet:
 
 def commit(mirror: Path, docs: list[CanonicalDocument]) -> None:
     """Advance the mirror to the fetched state. Called only after a run fully
-    succeeds, so a failed publish never leaves the mirror ahead of the bundle."""
+    succeeds, so a failed publish never leaves the mirror ahead of the bundle.
+    Each slot is replaced whole, so a crash part-way leaves some slots old and
+    some new, never a torn one that `load_all` could not parse."""
     mirror.mkdir(parents=True, exist_ok=True)
     for doc in docs:
         slot = _slot(mirror, doc.doc_id)
         if doc.deleted:
             slot.unlink(missing_ok=True)
         else:
-            slot.write_text(doc.model_dump_json(), "utf-8")
+            write_text_atomic(slot, doc.model_dump_json())

@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `local_files` and `git_commits` take an optional `system`, so one project can
+  hold two folders or two repositories (#57). It becomes the `doc_id` prefix and
+  the `sync/<system>` branch, under the rule `kbforge-sql` and `kbforge-mcp`
+  already apply. Unset, nothing changes: existing state is a no-op.
+
+### Changed
+
+- Changing the `system` of a source that has already run now aborts with
+  `[source-system-changed]`, for every connector. It used to strand the documents
+  recorded under the old system, or abort with a `bundle-path-collision` that did
+  not say why. Run `kbforge reset SOURCE`, then `kbforge run`. This includes
+  handing a system from one source to another: reset the old owner first.
+- The `[source-ownership]` hint points at `system`.
+
+### Fixed
+
+- `mirror.commit` replaces each slot whole, so a crash can no longer leave a torn
+  one that every later run fails to parse (#29).
+
 ## [0.16.0] - 2026-12-05
 
 ### Changed

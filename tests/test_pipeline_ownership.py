@@ -129,3 +129,47 @@ def test_an_empty_fetch_is_checked_against_its_prior_cursors_systems(tmp_path):
     assert f.law == "source-ownership"
     assert f.concept_path == "git_commits"
     assert f.message == "system 'git_commits' is already owned by source 'c1'"
+
+
+def _renamed(tmp_path: Path) -> dict:
+    kw = _kw(tmp_path)
+    return {**kw, "config": {**kw["config"], "system": "handbook"}}
+
+
+def test_a_source_that_moved_to_another_system_aborts(tmp_path):
+    r = run(
+        LocalFilesConnector(),
+        DryRunPublisher(),
+        **_renamed(tmp_path),
+        previous_systems=frozenset({"local_files"}),
+    )
+    assert isinstance(r, Aborted)
+    [f] = r.failures
+    assert f.law == "source-system-changed"
+    assert f.concept_path == "handbook"
+    assert f.message == (
+        "this source now fetches system 'handbook', but its earlier documents "
+        "are recorded under 'local_files', where nothing would update or remove them"
+    )
+    assert not any((tmp_path / "mirror").glob("*.json"))
+    assert not any((tmp_path / "state").glob("cursor-*"))
+
+
+def test_a_source_still_fetching_a_previous_system_does_not_abort(tmp_path):
+    """A config change that keeps the system, or one of several, is ordinary."""
+    previous = frozenset({"local_files", "wiki"})
+    assert isinstance(_run(tmp_path, previous_systems=previous), Published)
+
+
+def test_ownership_is_reported_before_a_moved_system(tmp_path):
+    """Taking another source's system is the harder stop: a reset would not
+    clear it."""
+    r = run(
+        LocalFilesConnector(),
+        DryRunPublisher(),
+        **_renamed(tmp_path),
+        previous_systems=frozenset({"local_files"}),
+        foreign_systems=frozenset({"handbook"}),
+    )
+    assert isinstance(r, Aborted)
+    assert [f.law for f in r.failures] == ["source-ownership"]
