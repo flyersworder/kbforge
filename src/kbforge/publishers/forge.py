@@ -164,6 +164,11 @@ class ForgeClient(Protocol):
         call: the lookup already returns it."""
         ...
 
+    def list_paths(self, ref: str) -> set[str]:
+        """Every file path at `ref`, repository-relative. Read-only. Raises
+        TreeListingTruncatedError rather than returning part of the listing."""
+        ...
+
     def create_pr(self, branch: str, base: str, title: str, body: str) -> str: ...
 
     def update_pr(self, pr_id: str, title: str, body: str) -> str: ...
@@ -174,6 +179,23 @@ def open_request(client: ForgeClient, branch_hint: str, cfg: ForgeConfig) -> str
     `publish_to_forge` resolves it, so a configured `branch` wins here too."""
     found = client.find_open_pr(cfg.branch or branch_hint)
     return None if found is None else found.id
+
+
+def published_paths(
+    client: ForgeClient, branch_hint: str, cfg: ForgeConfig
+) -> frozenset[str]:
+    """Bundle-relative paths already on the target branch, and on the sync branch
+    while its review request is open: merging that request publishes them too.
+    Branches resolve exactly as `publish_to_forge` resolves them."""
+    branch = cfg.branch or branch_hint
+    paths = client.list_paths(cfg.base or client.default_branch())
+    if client.find_open_pr(branch) is not None:
+        paths = paths | client.list_paths(branch)
+    base = posixpath.normpath(cfg.base_path) if cfg.base_path else "."
+    if base == ".":
+        return frozenset(paths)
+    prefix = f"{base}/"
+    return frozenset(p.removeprefix(prefix) for p in paths if p.startswith(prefix))
 
 
 def publish_to_forge(

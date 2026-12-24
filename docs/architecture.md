@@ -717,6 +717,14 @@ class PublisherSpec:
         """Optional, read-only: the id of the review request open on
         branch_hint's branch, or None. Only --chunking and redo call it (§7.2);
         a publisher that does not override it cannot be used with either."""
+
+    @hookspec
+    def kbforge_published_paths(
+        self, branch_hint: str, config: dict
+    ) -> frozenset[str] | None:
+        """Optional, read-only: the bundle-relative paths already published, on
+        the target branch and on branch_hint's while its request is open. None:
+        cannot tell. Asked before every publish (§5.4)."""
 ```
 
 Three publishers ship in core: `dry-run` (default; writes to a directory),
@@ -840,21 +848,60 @@ overwrote each other's slot. That silently crossed the connector-owned
 `payload` between two systems, and once the slot began carrying `systems` it
 was worse: an empty-fetch run inherited a sibling's scope and published that
 system's concepts on that system's branch, the branch-per-system violation the
-scoping exists to prevent. A slot written before this keying is read once for
-its payload, with its `systems` dropped, so upgrading costs at most one run's
-drift scan rather than a full re-fetch. Nothing here fans out: each run still
-fetches one system and publishes one system's concepts.
+scoping exists to prevent. A slot written before this keying (0.8.0) is never
+read: upgrading from that far back costs one full fetch. Nothing here fans out:
+each run still fetches one system and publishes one system's concepts.
 
-The shared mirror has one cost the shared bundle does not absorb: `concept_path`
-drops the system prefix, so `wiki:readme.md` and `notes:readme.md` render one
-file on two sync branches, and whichever request merges second overwrites the
-other. The pipeline therefore **aborts** — before synthesis, so no review
-request opens — when two live documents claim one bundle path. It is reported
-as a `Failure`, in the register the emit-side laws already use. Cross-system
-links resolve by `doc_id` (§7.4); this collision check is what keeps that
-unambiguous. System-qualified bundle paths (`concepts/<system>/<native_id>/`)
-would remove the collision at its root; that rewrites every path in every
-published bundle, so it is its own deliberate release rather than a patch.
+**Bundle paths carry the system**: `products:42` is
+`concepts/products/42/overview.md`, so two systems can hold the same id (#42).
+The system is a path segment, so the fetch contract rejects one that cannot be a
+folder name. One collision is left: the stem rule folds `a` and `a.md` of one
+system onto one path. The pipeline **aborts** with `[bundle-path-collision]`,
+before synthesis, when two live documents claim one path, and that check is what
+keeps links resolved by `doc_id` (§7.4) unambiguous.
+
+**Bundles published before 0.18.0** have no system in their paths. Nothing would
+ever update or remove those files, so new paths must not appear beside them:
+
+- *The check.* A run with something to publish first asks the publisher what is
+  already there (`kbforge_published_paths`). If any document of the run's
+  systems, tombstones and backlog included, has a file at its old path and none
+  at its new one, the run aborts with `[old-bundle-paths]`: after the no-op
+  gates, so a no-op stays free, and before synthesis, so a refusal costs no
+  tokens. An old path that is another known document's new path does not count;
+  known includes what a reset source just forgot.
+  It is asked every time and nothing is recorded, because a stored "already
+  migrated" would outlive a dry run, a mistyped branch or a reverted migration.
+  There is no override: the message names both paths, so a file can always be
+  moved by hand. If both paths are published the run continues, since it updates
+  the right file, and the review note names the probable old copy and how to tell
+  whose it is. If the publisher
+  cannot answer (no hook, a tree too large to list) the run also continues, and
+  the review note and stderr say the check did not happen: refusing would stop
+  every third-party publisher, new projects included.
+- *The move.* `kbforge migrate-paths [--bundle PATH]` (`migrate.py`) moves a
+  bundle in a clean git checkout. It needs no project, state or credentials,
+  because each concept's first source is the document it was built from, and a
+  file moves only if its path is exactly what kbforge gave that id. Two things
+  change inside a file, `links` entries and `## Related` targets; the rest is
+  kept byte for byte, so the review is renames plus link lines, and rerunning
+  the command on the same commit reproduces it. Any other mention of an old path
+  is listed, never edited. It is all or nothing, and commits nothing. Ids are
+  file content, so a destination outside `concepts/`, through a link, under a
+  name git reserves or already in use refuses the whole move. On a file system
+  that ignores case, so do two folders whose names differ only by case; emptied
+  folders go before new ones are made, or an old `Handbook/` would take in all of
+  system `handbook`. A rerun repairs links to files that were moved by hand.
+
+One release moved every project. A layout setting would have made every law, link
+and companion support two layouts for good. Regenerating at the new paths costs a
+model call per concept and shows a reviewer new wording instead of a move. OKF
+§5.4's forwarding pages were left out: they double the file count and help only
+links from outside the bundle.
+
+*Known limit:* two mirrors publishing into one repository can see a false
+refusal, when a new document's old path is a concept only the other mirror knows.
+§7.1 already needs one shared mirror.
 
 ---
 
@@ -1330,7 +1377,7 @@ re-synthesizes on its own run; rules need no staleness mechanism of their own.
 See `docs/design/2026-09-18-grounding-rules-design.md` for the full rationale
 — why matching is deterministic text rather than semantic, why recency falls
 back to first-seen, the validation rules, and what's deferred (reader-provided
-dates, more `from` keys, a semantic link proposer, system-qualified paths).
+dates, more `from` keys, a semantic link proposer).
 
 ### 7.2 Chunked review
 
@@ -1469,8 +1516,8 @@ links are its connector `relations`, its `links.yaml` targets, and the reverses
 of symmetric entries that name it. Those that resolve become the `relations` of
 the copy the synthesizer receives, and their paths join `existing`, so
 `assemble` and law 2 accept a cross-system target unchanged. Resolution by id
-is unambiguous because `bundle-path-collision` (§5.4) already guarantees one
-live `doc_id` per bundle path across the whole mirror. What scoping `existing`
+is unambiguous because `bundle-path-collision` (§5.4) guarantees one live
+`doc_id` per bundle path across the whole mirror. What scoping `existing`
 protects against is resolution *by path*, which this is not. The old abort on
 a relation that crosses out of its system is therefore lifted, for connector
 `relations` and `links.yaml` alike. Keeping it for relations would make the same link legal or
@@ -1553,9 +1600,6 @@ in order. kbforge still never merges.
 
 **Deferred**:
 
-- System-qualified bundle paths (#42). They fix path collisions, not the
-  merge-order window; links resolve by `doc_id` and render through
-  `concept_path`, so they follow that change unchanged.
 - Bundle-absolute paths in frontmatter `links`, to match the body. okfquery
   reads both forms since kbforge-okfquery 0.4.0.
 - Relations from source data (e.g. a `relations` column in kbforge-sql):
@@ -1656,13 +1700,33 @@ the mirror with nothing to update or tombstone them. `run()` takes
 reports none of them. Project mode passes the systems `sources.json` records,
 and only when the config changed since: an unchanged connector spanning several
 systems may report a different one each run. Here `reset` *is* the way out, and
-the `hint:` says so: it forgets the old system's documents, and because bundle
-paths leave the system out, a document whose native id is unchanged is proposed
-at the same path under the new one. One whose path changed, or that was deleted
-at the source before the reset, stays in the bundle until removed by hand. A
-source renamed in the same edit has no record to compare, and flag mode keeps
-none. There the bundle-path collision check stops the run whenever a path is
-unchanged, and in project mode a hint names the old source to reset.
+the `hint:` says so.
+
+The old concepts sit under `concepts/<old system>/`, so the run after the reset
+removes them in the request that adds the new ones. `reset` first writes the
+documents it is about to forget to `<state_dir>/state/retired.json`, by source
+name (`retired.py`). The next run whose fetch reports none of their systems puts
+their paths in `files_removed`, with a review note.
+
+- Only a complete move removes anything. A fetch that still reports an old system
+  means the reset was an ordinary one, and the record is dropped; an empty fetch
+  settles nothing. An id that is live in the mirror belongs to whoever has the
+  system now, and is left alone.
+- The removals never cause a request by themselves. Under chunked review they go
+  with the last chunk, and after an incomplete fetch they wait for a complete one,
+  with a review note, so no concept disappears before its replacement has been
+  proposed.
+- A published record is marked settled, not deleted: if that request is closed
+  unmerged, `reset` or `redo` opens it again along with everything else.
+
+Absence still never implies deletion. The list is what kbforge recorded as
+published for this source, a person changed the config and ran `reset`, and a
+person merges the result.
+
+By hand: a source dropped from the file, or renamed together with its system, has
+no later run to carry the removals. `run` and `plan` print a note naming it, and
+its `reset` prints the folder to delete. Flag mode keeps no source record, so a
+changed `system` goes unnoticed there.
 
 **`sources.json`.** `<state_dir>/state/sources.json`, written atomically and
 only by project mode, after a source's `NoOp` or `Published`, records per

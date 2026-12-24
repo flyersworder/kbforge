@@ -38,18 +38,19 @@ than one held up by convention.
   if you build it, the laws stay core. Opt-in trust guarantees aren't guarantees.
 - **`normalize` is pure** — no network, no clock, no randomness. `assert_stability`
   runs it twice per run and rejects a connector whose output differs.
-- **One bundle path, one owner.** `concept_path` drops the system prefix, so
-  `wiki:readme` and `notes:readme` render the same file. The mirror is shared
-  across systems (§7.1 requires it), so the pipeline aborts on a collision
-  rather than letting one system's concept overwrite another's on merge.
+- **One bundle path, one owner.** `concept_path` puts the system in the path
+  (`concepts/<system>/<id>/overview.md`), so systems cannot collide. Within one,
+  `a` and `a.md` still render the same file, and the pipeline aborts on it.
   Cross-system links resolve by `doc_id` (architecture.md §7.4), which that
   abort keeps unambiguous; the merge-order window they open is disclosed in the
-  review note, not solved by merging. System-qualified paths would fix this
-  at the root; that rewrites every published path, so it is its own release,
-  not a patch.
+  review note, not solved by merging. A run also refuses to publish beside files
+  at the pre-0.18.0 paths (`[old-bundle-paths]`, §5.4), and asks the repository
+  every time: do not cache that answer.
 - **Deletions are explicit tombstones** (`CanonicalDocument.deleted=True`).
   Absence from an incremental fetch never implies deletion; `FetchResult.complete`
-  exists so a rate-limited partial fetch can't manufacture removals.
+  exists so a rate-limited partial fetch can't manufacture removals. The one
+  addition is a source's own retired concepts (§7.5): recorded by `kbforge reset`
+  and removed only once its fetch has completely left their system.
 
 ## The dual-carrier rule (where the bugs live)
 

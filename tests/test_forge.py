@@ -8,6 +8,7 @@ from kbforge.publishers.forge import (
     build_config,
     open_request,
     publish_to_forge,
+    published_paths,
     safe_join,
 )
 from kbforge.publishers.summary import parse_summary_md, summary_md
@@ -19,8 +20,13 @@ class FakeForgeClient:
     """Records calls so the orchestration can be asserted without a network."""
 
     def __init__(
-        self, open_pr: str | None = None, default: str = "main", body: str = ""
+        self,
+        open_pr: str | None = None,
+        default: str = "main",
+        body: str = "",
+        trees: dict[str, set[str]] | None = None,
     ) -> None:
+        self._trees = trees or {}
         self.calls: list[tuple] = []
         self._open_pr = None if open_pr is None else OpenPR(open_pr, body)
         self._default = default
@@ -35,6 +41,10 @@ class FakeForgeClient:
     def find_open_pr(self, branch):
         self.calls.append(("find_open_pr", branch))
         return self._open_pr
+
+    def list_paths(self, ref):
+        self.calls.append(("list_paths", ref))
+        return set(self._trees[ref])
 
     def create_pr(self, branch, base, title, body):
         self.calls.append(("create_pr", branch, base, title, body))
@@ -393,3 +403,45 @@ def test_open_request_prefers_the_configured_branch_like_publish_does():
     client = FakeForgeClient()
     assert open_request(client, "sync/sys", _cfg(branch="kb/sync")) is None
     assert client.calls == [("find_open_pr", "kb/sync")]
+
+
+# --- published_paths -------------------------------------------------------
+
+
+def test_published_paths_are_the_target_branchs_bundle_relative():
+    client = FakeForgeClient(
+        trees={
+            "main": {
+                "knowledge/concepts/x/overview.md",
+                "knowledge-old/concepts/y/overview.md",
+                "README.md",
+            }
+        }
+    )
+    cfg = _cfg(base="main", base_path="knowledge/")
+    assert published_paths(client, "sync/a", cfg) == {"concepts/x/overview.md"}
+
+
+def test_an_open_request_adds_its_branchs_paths():
+    """What the open request adds is about to be published beside the rest."""
+    client = FakeForgeClient(
+        open_pr="7", trees={"main": {"a.md"}, "sync/a": {"a.md", "b.md"}}
+    )
+    assert published_paths(client, "sync/a", _cfg(base="main")) == {"a.md", "b.md"}
+
+
+def test_a_closed_request_adds_nothing():
+    client = FakeForgeClient(trees={"main": {"a.md"}})
+    assert published_paths(client, "sync/a", _cfg(base="main")) == {"a.md"}
+    assert ("list_paths", "sync/a") not in client.calls
+
+
+def test_a_configured_branch_wins_over_the_hint_for_published_paths():
+    client = FakeForgeClient(open_pr="7", trees={"main": set(), "kb/sync": {"b.md"}})
+    cfg = _cfg(base="main", branch="kb/sync")
+    assert published_paths(client, "sync/a", cfg) == {"b.md"}
+
+
+def test_an_unset_base_lists_the_default_branch():
+    client = FakeForgeClient(default="trunk", trees={"trunk": {"a.md"}})
+    assert published_paths(client, "sync/a", _cfg()) == {"a.md"}

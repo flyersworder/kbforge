@@ -82,6 +82,23 @@ class FetchContractError(RuntimeError):
     """A connector's fetch output violates the fetch-side contract."""
 
 
+def is_git_name(name: str) -> bool:
+    """Whether a file system may read `name` as `.git`: ignoring case, trailing
+    dots and spaces, and invisible characters, or by its Windows short name."""
+    visible = "".join(c for c in name if unicodedata.category(c) != "Cf")
+    return visible.casefold().rstrip(". ") in (".git", "git~1")
+
+
+def is_folder_name(system: str) -> bool:
+    """Whether a system can be one segment of a bundle path."""
+    return not (
+        is_blank(system)
+        or system in (".", "..")
+        or set(system) & {"/", "\\", "\0"}
+        or is_git_name(system)
+    )
+
+
 def assert_fetch_contract(docs: Sequence[CanonicalDocument], *, complete: bool) -> None:
     """Fetch-side law: what a connector hands the mirror must be identifiable,
     and honest about its own coverage.
@@ -97,6 +114,9 @@ def assert_fetch_contract(docs: Sequence[CanonicalDocument], *, complete: bool) 
       broken: one document is simply absent from the knowledge base.
     - **Non-blank `native_id`,** or the document cannot be cited — the fetch-side
       mirror of the §4.4 anchor-presence law.
+    - **A system that can be a folder.** It is a segment of the bundle path, so
+      a blank one, a dot segment or one holding a separator would put the
+      concept somewhere else.
     - **No tombstone from an incomplete fetch.** `complete=False` means the
       connector saw a partial slice, so absence is not evidence of deletion.
 
@@ -115,6 +135,12 @@ def assert_fetch_contract(docs: Sequence[CanonicalDocument], *, complete: bool) 
         seen.add(doc.doc_id)
         if is_blank(doc.anchor.native_id):
             raise FetchContractError(f"record has no native_id: doc_id={doc.doc_id}")
+        # The doc_id's prefix, not `anchor.system`: it is what the path renders.
+        system = doc.doc_id.partition(":")[0]
+        if not is_folder_name(system):
+            raise FetchContractError(
+                f"system {system!r} cannot be a bundle folder: doc_id={doc.doc_id!r}"
+            )
         if not complete and doc.deleted:
             raise FetchContractError(
                 f"incomplete fetch cannot emit a tombstone: {doc.doc_id}"

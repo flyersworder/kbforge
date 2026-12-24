@@ -74,10 +74,17 @@ _DEFAULT_ACTOR = f"kbforge/{__version__}"
 
 
 def concept_path(doc_id: str) -> str:
-    """Deterministic bundle path from a doc_id ("system:native_id")."""
-    _, _, native = doc_id.partition(":")
+    """Deterministic bundle path from a doc_id ("system:native_id"). The system
+    is a path segment, so two systems never share a path; the fetch contract
+    rejects one that could not be a folder."""
+    system, _, native = doc_id.partition(":")
     stem = native.removesuffix(".md").strip("/")
-    return f"concepts/{stem}/overview.md"
+    return f"concepts/{system}/{stem}/overview.md"
+
+
+def sync_branch(system: str) -> str:
+    """The branch a system's review request lives on, unless configured."""
+    return f"sync/{system}"
 
 
 def _facets(structured: dict) -> dict:
@@ -265,7 +272,7 @@ def assemble(
     else:
         system = "source"
     return ProposedChange(
-        branch_hint=f"sync/{system}",
+        branch_hint=sync_branch(system),
         files=files,
         concepts=concepts,
         summary=summary,

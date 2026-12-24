@@ -134,3 +134,15 @@ def test_fetch_contract_rejects_a_tombstone_from_an_incomplete_fetch():
 
 def test_fetch_contract_allows_a_tombstone_from_a_complete_fetch():
     assert_fetch_contract([_fdoc("sys:a.md", "a.md", deleted=True)], complete=True)
+
+
+@pytest.mark.parametrize("system", ["", " ", ".", "..", "a/b", "a\\b"])
+@pytest.mark.parametrize("deleted", [False, True])
+def test_a_system_that_cannot_be_a_folder_is_rejected(system, deleted):
+    """The system is a segment of the bundle path, for a removal as much as for
+    a write."""
+    doc = _doc().model_copy(update={"doc_id": f"{system}:n", "deleted": deleted})
+    with pytest.raises(FetchContractError) as exc:
+        assert_fetch_contract([doc], complete=True)
+    assert "cannot be a bundle folder" in str(exc.value)
+    assert repr(f"{system}:n") in str(exc.value)

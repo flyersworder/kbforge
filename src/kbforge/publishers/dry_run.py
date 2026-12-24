@@ -48,3 +48,8 @@ class DryRunPublisher:
     def kbforge_open_request(self, branch_hint: str, config: dict) -> str | None:
         # A directory is never "open": repeated dry runs step through the chunks.
         return None
+
+    @hookimpl
+    def kbforge_published_paths(self, branch_hint: str, config: dict) -> frozenset[str]:
+        # A preview is not a published bundle: nothing in it can go stale.
+        return frozenset()

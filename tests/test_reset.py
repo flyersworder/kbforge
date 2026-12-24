@@ -147,6 +147,7 @@ def test_reset_leaves_other_sources_mirror_slots_byte_identical(at, capsys):
     after = _snapshot(root)
 
     sources = "state/sources.json"
+    assert list(json.loads(after.pop("state/retired.json"))) == ["a"]
     expected = {p: b for p, b in before.items() if not is_a(p) and p != sources}
     assert {p: b for p, b in after.items() if p != sources} == expected
     assert list(json.loads(after[sources])) == ["c"]
@@ -186,7 +187,11 @@ def test_reset_a_stale_name_works_from_its_entry(at, capsys):
     assert len(list(state.glob("cursor-git_commits-*.json"))) == 1
 
     assert main(["reset", "gone", "--yes", "--project", str(yml)]) == 0
-    assert _lines(capsys) == ["gone: removed 1 mirror document(s) and 1 state file(s)"]
+    assert _lines(capsys) == [
+        "gone: removed 1 mirror document(s) and 1 state file(s)",
+        "gone: concepts/git_commits/ stays in the bundle: delete that folder in the "
+        "bundle repository",
+    ]
     assert list(state.glob("cursor-git_commits-*.json")) == []
     assert _mirror_ids(at) == ["local_files:x.md"]
     assert list(_entries(at)) == ["a"]

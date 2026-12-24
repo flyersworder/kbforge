@@ -6,6 +6,7 @@ here is fixed for both."""
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -138,6 +139,14 @@ class Outcome:
     """The pipeline result on success; Aborted and Waiting included."""
 
 
+OLD_PATHS_HINT = (
+    "hint: merge any open kbforge request, run `kbforge migrate-paths` in a checkout "
+    "of the bundle repository, and merge that change. If it already ran, move the "
+    "files it listed by hand; if it lists none, the file is another source's: run "
+    "that source first."
+)
+
+
 def execute(
     call: Callable[[], NoOp | Aborted | Published | Waiting | Redone | Planned],
     connector_name: str,
@@ -181,6 +190,10 @@ def execute(
         # and it deserves a message rather than a traceback.
         return Outcome(1, [f"Publish failed: {exc}"])
 
+    if isinstance(result, (Published, Planned)):
+        for note in result.notes:
+            print(f"note: {note}", file=sys.stderr)
+
     if isinstance(result, Redone):
         return Outcome(
             0,
@@ -197,6 +210,8 @@ def execute(
     if isinstance(result, Aborted):
         lines = [f"Aborted: {len(result.failures)} validation failure(s):"]
         lines += [f"  [{f.law}] {f.concept_path}: {f.message}" for f in result.failures]
+        if any(f.law == "old-bundle-paths" for f in result.failures):
+            lines.append(OLD_PATHS_HINT)
         return Outcome(1, lines, result)
     if isinstance(result, Waiting):
         return Outcome(

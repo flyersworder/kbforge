@@ -94,8 +94,10 @@ it needs its own decision rather than riding along with a conformance pass.
 
 **Moves are the clearer case.** For a renamed concept, v0.3 §5.4 suggests a short
 deprecated concept at the old path with `superseded_by` set to the new one. There
-kbforge would know the replacement, which a tombstone never says. System-qualified
-paths (#42) rewrite every published path, so take this up with that release.
+kbforge would know the replacement, which a tombstone never says. Left out of the
+0.18.0 path change (architecture.md §5.4): it doubles the file count and helps
+only links from outside the bundle. The migration commit records every old path,
+so the pages can still be added.
 
 ## 3. `stale_after` (§5.5)
 

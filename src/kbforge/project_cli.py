@@ -8,7 +8,6 @@ runs, the lock held across every source, and `sources.json`."""
 from __future__ import annotations
 
 import os
-import re
 import sys
 import traceback
 from collections.abc import Callable
@@ -65,6 +64,14 @@ from kbforge.reset import (
     plan_reset,
     state_slots,
     systems_for,
+)
+from kbforge.retired import (
+    Retired,
+    after_run,
+    read_retired,
+    reopen,
+    retire,
+    write_retired,
 )
 from kbforge.sources_record import SourceEntry, read_sources, write_sources
 from kbforge.synthesize import Synthesizer
@@ -355,6 +362,21 @@ def _load(
     return sources, entries
 
 
+def _forgotten(retired: dict[str, list[Retired]]) -> set[str]:
+    """Documents `reset` took out of the mirror. Their concepts may still be
+    published, so their paths are not another document's leftovers."""
+    return {i for records in retired.values() for r in records for i in r.doc_ids}
+
+
+def _read_retired(state: Path) -> dict[str, list[Retired]] | None:
+    """None, after saying why, if the record cannot be read."""
+    try:
+        return read_retired(state)
+    except (OSError, ValueError) as exc:
+        print(f"{state / 'retired.json'}: {exc}")
+        return None
+
+
 def _owners(
     project: Project, entries: dict[str, SourceEntry], name: str
 ) -> dict[str, str]:
@@ -400,8 +422,10 @@ def _hint(
     for f in result.failures:
         if f.law == "source-system-changed":
             hints.append(
-                f"hint: put the old system back, or run `kbforge reset {name}` and "
-                "then run again to propose its documents under the new one."
+                "hint: put the old system back; or merge any open request of this "
+                f"source, run `kbforge reset {name}` and then run again: that "
+                "request adds its documents under the new system and removes the "
+                "old concepts."
             )
         elif f.law == "source-ownership":
             hints.append(OWNERSHIP_HINT)
@@ -420,19 +444,25 @@ def _hint(
                     entries[owner],
                 )
             ]
-        elif f.law == "bundle-path-collision":
-            # A source renamed together with its system: the old name's
-            # documents are still in the mirror and no source here owns them.
-            hints += [
-                f"hint: source '{stale}', no longer in the project file, recorded "
-                f"system '{system}'. Run `kbforge reset {stale}` to forget its "
-                "documents."
-                for stale, entry in entries.items()
-                for system in entry.systems
-                if system not in _owners(project, entries, "")
-                and re.search(rf"(^| and ){re.escape(system)}:", f.message)
-            ]
     return list(dict.fromkeys(hints))
+
+
+def _stale_notes(project: Project, entries: dict[str, SourceEntry]) -> list[str]:
+    """A source dropped or renamed while it still owned documents. Its concepts
+    stay in the bundle, and since the system is in the path nothing collides to
+    say so. A system another source took over is that source's now, and a source
+    renamed with its config intact keeps its slot, so its new name is about to
+    take over too."""
+    owned = _owners(project, entries, "")
+    slots = {(s.connector, instance_key(s.config)) for s in project.sources.values()}
+    return [
+        f"note: source '{name}', no longer in the project file, recorded system "
+        f"'{system}'. Run `kbforge reset {name}` to forget its documents."
+        for name, entry in entries.items()
+        if name not in project.sources and (entry.connector, entry.digest) not in slots
+        for system in entry.systems
+        if system not in owned
+    ]
 
 
 def _config_changed(connector: str, config: dict, old: SourceEntry | None) -> bool:
@@ -491,11 +521,16 @@ def _plan_sources(project: Project, names: list[str]) -> int:
     if isinstance(loaded, int):
         return loaded
     sources, entries = loaded
+    retired = _read_retired(project.state())
+    if retired is None:
+        return 2
     # The records run would have written by each source's turn, in memory
     # only: plan never writes sources.json. Replacing an earlier source's
     # record (not just adding to it) is what lets a system it gave up go to a
     # later source, as it does in run.
     planned = dict(entries)
+    for line in _stale_notes(project, entries):
+        print(line)
     width = max(len(s.name) for s in sources)
     code = 0
     for rs in sources:
@@ -503,8 +538,9 @@ def _plan_sources(project: Project, names: list[str]) -> int:
         owners = _owners(project, planned, rs.name)
         if rs.publisher_problems:
             print(
-                f"{prefix}note: open request unknown "
-                f"({'; '.join(rs.publisher_problems)}); a run may wait instead"
+                f"{prefix}note: open request and published paths unknown "
+                f"({'; '.join(rs.publisher_problems)}); a run may wait or refuse "
+                "instead"
             )
         outcome = _execute(
             lambda rs=rs, owners=owners: plan(
@@ -521,6 +557,8 @@ def _plan_sources(project: Project, names: list[str]) -> int:
                 foreign_systems=frozenset(owners),
                 owners=owners,
                 previous_systems=_previous_systems(rs, planned.get(rs.name)),
+                retired=retired.get(rs.name, []),
+                known=_forgotten(retired),
                 check_open_requests=not rs.publisher_problems,
             ),
             rs.connector_name,
@@ -557,6 +595,7 @@ def _planned_lines(p: Planned) -> list[str]:
         ("+", p.added, "added"),
         ("~", p.modified, "modified"),
         ("-", p.removed, "removed"),
+        ("-", p.retired, "removed with its old system"),
         ("↻", p.grounding_drift, "grounding drift"),
         ("↻", p.link_drift, "link drift"),
         ("↻", p.rebuilt, "rebuilt for links"),
@@ -564,7 +603,10 @@ def _planned_lines(p: Planned) -> list[str]:
         fresh = [doc_id for doc_id in sorted(set(ids)) if doc_id not in seen]
         seen.update(fresh)
         kinds.append((mark, fresh, what))
-    added, modified, removed, grounding, linked, rebuilt = (k[1] for k in kinds)
+    added, modified, deleted, retired, grounding, linked, rebuilt = (
+        k[1] for k in kinds
+    )
+    removed = deleted + retired
     drifted = len(grounding) + len(linked)
     proposed = len(added) + len(modified) + drifted + len(rebuilt)
     # A removal is part of the proposal too (the request deletes the
@@ -591,6 +633,11 @@ def _run_sources(project: Project, names: list[str]) -> int:
     if isinstance(loaded, int):
         return loaded
     sources, entries = loaded
+    retired = _read_retired(project.state())
+    if retired is None:
+        return 2
+    for line in _stale_notes(project, entries):
+        print(line)
 
     grounding = sources[0].grounding_config if sources else None
     if (
@@ -637,6 +684,8 @@ def _run_sources(project: Project, names: list[str]) -> int:
                 foreign_systems=foreign,
                 owners=owners,
                 previous_systems=_previous_systems(rs, entries.get(rs.name)),
+                retired=retired.get(rs.name, []),
+                known=_forgotten(retired),
             ),
             rs.connector_name,
         )
@@ -649,6 +698,13 @@ def _run_sources(project: Project, names: list[str]) -> int:
         if isinstance(result, (NoOp, Published)):
             entries[rs.name] = _record(rs, entries, result)
             write_sources(project.state(), entries)
+            if rs.name in retired:
+                retired[rs.name] = after_run(
+                    retired[rs.name],
+                    result.systems,
+                    removed=isinstance(result, Published) and not result.held,
+                )
+                write_retired(project.state(), retired)
     return code
 
 
@@ -785,6 +841,9 @@ def _redo(project: Project, name: str) -> int:
     if rs.publisher_problems:
         print(*(f"{rs.name}: {p}" for p in rs.publisher_problems), sep="\n")
         return 2
+    retired = _read_retired(project.state())
+    if retired is None:
+        return 2
     outcome = execute(
         lambda: redo(
             rs.connector,
@@ -796,6 +855,10 @@ def _redo(project: Project, name: str) -> int:
         ),
         rs.connector_name,
     )
+    if outcome.code == 0 and rs.name in retired:
+        # The last chunk carried the removals too, so they are to do again.
+        retired[rs.name] = reopen(retired[rs.name])
+        write_retired(project.state(), retired)
     for line in outcome.lines:
         print(f"{rs.name}  {line}")
     return outcome.code
@@ -814,6 +877,9 @@ def _reset(project: Project, name: str, *, yes: bool) -> int:
         entries = read_sources(state)
     except (OSError, ValueError) as exc:
         print(f"{state / 'sources.json'}: {exc}")
+        return 2
+    retired = _read_retired(state)
+    if retired is None:
         return 2
     spec = project.sources.get(name)
     entry = entries.get(name)
@@ -918,6 +984,11 @@ def _reset(project: Project, name: str, *, yes: bool) -> int:
             print("Reset cancelled.")
             return 0
 
+    # First: an interrupted reset must not forget documents it has not recorded.
+    # A source no longer in the file has no later run to remove them.
+    kept = retire(retired.get(name, []), systems, rp.doc_ids) if spec else []
+    if kept != retired.get(name, []):
+        write_retired(state, {**retired, name: kept})
     apply_reset(mirror, rp)
     if entry is not None:
         # Last: an interrupted reset keeps the entry that names its systems.
@@ -927,6 +998,12 @@ def _reset(project: Project, name: str, *, yes: bool) -> int:
         f"{name}: removed {len(rp.doc_ids)} mirror document(s) and "
         f"{len(rp.state_files)} state file(s)"
     )
+    if spec is None:
+        for system in sorted({i.partition(":")[0] for i in rp.doc_ids}):
+            print(
+                f"{name}: concepts/{system}/ stays in the bundle: delete that "
+                "folder in the bundle repository"
+            )
     return 0
 
 

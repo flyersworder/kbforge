@@ -122,7 +122,7 @@ def test_facets_are_exactly_the_source_fields_okf_does_not_own(tmp_path):
     bundle = _build_bundle(tmp_path)
     con = load(bundle)
     raw = con.execute(
-        "select facets from concepts where path = 'concepts/b/overview.md'"
+        "select facets from concepts where path = 'concepts/local_files/b/overview.md'"
     ).fetchone()[0]
     assert json.loads(raw) == {"owner": "platform"}
 

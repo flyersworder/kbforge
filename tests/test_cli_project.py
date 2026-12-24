@@ -14,6 +14,7 @@ from kbforge.__main__ import main
 from kbforge.lock import lock_path
 from kbforge.project import ProjectError, load_project
 from kbforge.project_cli import resolve
+from kbforge.publishers.dry_run import DryRunPublisher
 from kbforge.registry import build_registry
 from kbforge.synthesize import concept_path
 
@@ -559,9 +560,9 @@ def test_plan_with_forge_publisher_and_no_token(at, monkeypatch, capsys):
     )
     assert main(["plan", "--project", str(yml)]) == 0
     out = _lines(capsys)
-    assert out[0].startswith("h  note: open request unknown (")
+    assert out[0].startswith("h  note: open request and published paths unknown (")
     assert "env var GITHUB_TOKEN is not set" in out[0]
-    assert out[0].endswith("); a run may wait instead")
+    assert out[0].endswith("); a run may wait or refuse instead")
     assert out[1].startswith("h  1 added")
 
 
@@ -1311,8 +1312,9 @@ MOVED = (
     "where nothing would update or remove them"
 )
 MOVED_HINT = (
-    "h  hint: put the old system back, or run `kbforge reset h` and then run "
-    "again to propose its documents under the new one."
+    "h  hint: put the old system back; or merge any open request of this source, "
+    "run `kbforge reset h` and then run again: that request adds its documents "
+    "under the new system and removes the old concepts."
 )
 
 
@@ -1435,20 +1437,50 @@ def test_an_unchanged_owner_is_not_offered_for_reset(at, capsys):
     assert _lines(capsys)[-1] == f"b  {HINT}"
 
 
-def test_renaming_a_source_and_its_system_together_names_the_way_out(at, capsys):
+STALE = (
+    "note: source 'docs', no longer in the project file, recorded system "
+    "'local_files'. Run `kbforge reset docs` to forget its documents."
+)
+
+
+def test_renaming_a_source_and_its_system_together_names_the_old_one(at, capsys):
+    """Nothing collides now that the system is in the path, so without the note
+    the old concepts would stay in the bundle with nothing to say so."""
     _docs(at, "docs", "a")
     _project(at, {"docs": _local("./docs")})
     assert main(["run"]) == 0
     _project(at, {"handbook": _local("./docs", system="handbook")})
     for verb in ("plan", "run"):
         capsys.readouterr()
-        assert main([verb]) == 1
-        assert _lines(capsys)[-1] == (
-            "handbook  hint: source 'docs', no longer in the project file, recorded "
-            "system 'local_files'. Run `kbforge reset docs` to forget its documents."
-        )
+        assert main([verb]) == 0
+        assert _lines(capsys)[0] == STALE
     assert main(["reset", "docs", "--yes"]) == 0
+    capsys.readouterr()
     assert main(["run"]) == 0
+    assert not any("note:" in line for line in _lines(capsys))
+
+
+def test_a_system_another_source_took_over_gets_no_stale_note(at, capsys):
+    _docs(at, "docs", "a")
+    _docs(at, "other", "b")
+    _project(at, {"docs": _local("./docs")})
+    assert main(["run"]) == 0
+    _project(at, {"new": _local("./other")})
+    assert main(["run"]) == 0
+    capsys.readouterr()
+    assert main(["run"]) == 0
+    assert not any("no longer in the project file" in x for x in _lines(capsys))
+
+
+def test_a_renamed_source_keeping_its_system_gets_no_stale_note(at, capsys):
+    _docs(at, "docs", "a")
+    _project(at, {"docs": _local("./docs")})
+    assert main(["run"]) == 0
+    _project(at, {"handbook": _local("./docs")})
+    assert main(["run"]) == 0  # handbook now owns local_files
+    capsys.readouterr()
+    assert main(["run"]) == 0
+    assert not any("no longer in the project file" in x for x in _lines(capsys))
 
 
 def test_moving_to_another_connector_and_system_is_refused(at, monkeypatch, capsys):
@@ -1464,21 +1496,15 @@ def test_moving_to_another_connector_and_system_is_refused(at, monkeypatch, caps
     assert any("[source-system-changed] x:" in line for line in _lines(capsys))
 
 
-def test_a_collision_between_current_sources_names_no_stale_one(at, capsys):
-    _docs(at, "old", "z")
-    _docs(at, "one", "a")
-    _docs(at, "two", "a")
-    _project(at, {"gone": _local("./old", system="archive")})
-    assert main(["run"]) == 0
+def test_two_folders_with_the_same_file_name_both_publish(at, capsys):
+    _docs(at, "one", "readme")
+    _docs(at, "two", "readme")
     _project(
         at,
         {"a": _local("./one", system="one"), "b": _local("./two", system="two")},
     )
-    capsys.readouterr()
-    assert main(["run"]) == 1
-    out = _lines(capsys)
-    assert any("[bundle-path-collision]" in line for line in out)
-    assert not any("hint:" in line for line in out)
+    assert main(["run"]) == 0
+    assert [line.split()[1] for line in _lines(capsys)] == ["Published:", "Published:"]
 
 
 def test_a_source_that_never_fetched_anything_records_its_new_config(at, capsys):
@@ -1492,3 +1518,42 @@ def test_a_source_that_never_fetched_anything_records_its_new_config(at, capsys)
     assert f"h  {NOTE}" in _lines(capsys)
     assert main(["run"]) == 0
     assert f"h  {NOTE}" not in _lines(capsys)
+
+
+OLD_PATHS_HINT = (
+    "hint: merge any open kbforge request, run `kbforge migrate-paths` in a checkout "
+    "of the bundle repository, and merge that change. If it already ran, move the "
+    "files it listed by hand; if it lists none, the file is another source's: run "
+    "that source first."
+)
+
+
+def test_old_paths_are_refused_with_the_way_out(at, monkeypatch, capsys):
+    monkeypatch.setattr(
+        DryRunPublisher,
+        "kbforge_published_paths",
+        lambda self, branch_hint, config: frozenset({"concepts/a/overview.md"}),
+    )
+    _docs(at, "docs", "a")
+    _project(at, {"docs": _local("./docs")})
+    for verb in ("plan", "run"):
+        capsys.readouterr()
+        assert main([verb]) == 1
+        out = _lines(capsys)
+        assert "[old-bundle-paths] concepts/a/overview.md: 1 concept" in out[1]
+        assert out[2:] == [f"docs  {OLD_PATHS_HINT}"]
+    assert _entries(at) == {}
+
+
+def test_a_check_that_could_not_run_reaches_stderr(at, monkeypatch, capsys):
+    monkeypatch.delattr(DryRunPublisher, "kbforge_published_paths")
+    _docs(at, "docs", "a")
+    _project(at, {"docs": _local("./docs")})
+    for verb in ("plan", "run"):
+        assert main([verb]) == 0
+        captured = capsys.readouterr()
+        assert (
+            "note: could not check the bundle for files at old paths: publisher "
+            "'dry-run' cannot list published files\n"
+        ) in captured.err
+        assert "could not check" not in captured.out

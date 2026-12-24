@@ -252,7 +252,7 @@ def test_claims_removed_are_bundle_paths_like_added_and_modified():
 
     change = assemble([], changeset)
 
-    assert change.summary.claims_removed == ["concepts/gone/overview.md"]
+    assert change.summary.claims_removed == ["concepts/sys/gone/overview.md"]
 
 
 def test_branch_hint_survives_a_deletion_only_run():
@@ -352,3 +352,15 @@ def test_no_tags_renders_no_tags_key():
         [(doc, doc.title, doc.title, doc.text)], ChangeSet(added=[doc.doc_id])
     )
     assert "tags" not in _frontmatter(change.files[concept_path(doc.doc_id)])
+
+
+@pytest.mark.parametrize(
+    "doc_id, path",
+    [
+        ("products:42", "concepts/products/42/overview.md"),
+        ("local_files:a/b.md", "concepts/local_files/a/b/overview.md"),
+        ("web:https://x/y", "concepts/web/https://x/y/overview.md"),
+    ],
+)
+def test_concept_path_carries_the_system(doc_id, path):
+    assert concept_path(doc_id) == path

@@ -28,6 +28,7 @@ from kbforge.publishers.forge import (
     build_config,
     open_request,
     publish_to_forge,
+    published_paths,
 )
 
 DEFAULTS = {"api_base": "https://gitlab.com/api/v4", "token_env": "GITLAB_TOKEN"}
@@ -111,6 +112,9 @@ class GitLabClient:
                 "the listing within the cap."
             )
         return found
+
+    def list_paths(self, ref: str) -> set[str]:
+        return self._existing_paths(ref)
 
     def put_files(
         self,
@@ -222,3 +226,8 @@ class GitLabPublisher:
     def kbforge_open_request(self, branch_hint: str, config: dict) -> str | None:
         cfg = build_config(config, DEFAULTS)
         return open_request(GitLabClient(cfg), branch_hint, cfg)
+
+    @hookimpl
+    def kbforge_published_paths(self, branch_hint: str, config: dict) -> frozenset[str]:
+        cfg = build_config(config, DEFAULTS)
+        return published_paths(GitLabClient(cfg), branch_hint, cfg)

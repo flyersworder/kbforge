@@ -22,6 +22,7 @@ fetch: no model call, no pull request.
 
 - [Quickstart](#quickstart)
 - [The project file](#the-project-file)
+- [Upgrading to 0.18](#upgrading-to-018)
 - [Publishing to GitHub or GitLab](#publishing-to-github-or-gitlab)
   - [Large first runs](#large-first-runs)
   - [Links no source carries](#links-no-source-carries)
@@ -125,14 +126,13 @@ sources:                            # run in this order
   (`handbook:leave.md`) and names the sync branch. `local_files` and
   `git_commits` default to their own name, so give a second folder or repo its
   own: `config: { path: ./notes, system: notes }`. Without it the second aborts
-  with `[source-ownership]`. Two sources holding the same relative path
-  (`readme.md` in both) still collide, because bundle paths leave the system out.
+  with `[source-ownership]`. It is also a folder in the bundle:
+  `concepts/notes/readme/overview.md`.
 - **Changing a source's `system` needs a reset.** `run` refuses the change with
-  `[source-system-changed]`, since the documents recorded under the old system
-  would never be updated again. Run once more under the old system, so pending
-  deletions are proposed, and merge that request. Then run `kbforge reset
-  SOURCE` and `kbforge run`, and rename the system wherever a `doc_id` is
-  written: `links.yaml`, `grounding.yaml`, and `grounded_by` in frontmatter.
+  `[source-system-changed]`. Merge any open request of that source, run `kbforge
+  reset SOURCE`, then `kbforge run`: one request adds its documents under the new
+  system and removes the old concepts. Rename the system wherever a `doc_id` is
+  written too: `links.yaml`, `grounding.yaml`, and `grounded_by` in frontmatter.
 - **Moving documents to another path leaves the old concept behind.** Splitting
   one folder into two sources changes the paths under each, and kbforge never
   reads a missing file as a deletion: remove the old concepts from the bundle
@@ -149,6 +149,30 @@ sources:                            # run in this order
 body; editing its `instructions` alone re-synthesizes nothing. `describe` keeps
 the body byte-for-byte and has the model write only `description` and `tags`
 (optionally from a `tags_vocabulary`), cached per document.
+
+## Upgrading to 0.18
+
+Bundle paths now include the system: `concepts/42/overview.md` becomes
+`concepts/products/42/overview.md`. A bundle published by an earlier version has
+to be moved once. Until then, any run with something to publish refuses with
+`[old-bundle-paths]`.
+
+1. **Merge open kbforge requests.** Closing one discards its concepts.
+2. **Upgrade every machine that runs kbforge.**
+3. **Move the bundle** in a clean checkout of its repository, then commit and
+   merge the result as one request:
+
+   ```bash
+   kbforge migrate-paths             # --bundle PATH if concepts/ is in a subfolder
+   git add -A && git diff --cached -M -l0   # review: renames and link lines
+   ```
+
+   It calls no model and commits nothing. It lists what it leaves to you: files it
+   could not identify (exit 2), and mentions of old paths in your own text. After
+   moving files by hand, commit and run it again to update the links to them.
+4. **Regenerate `index.md`** with `okfquery index`, if the bundle's CI does not.
+
+Links from outside the bundle to a concept's old path will break.
 
 ## Publishing to GitHub or GitLab
 

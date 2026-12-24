@@ -27,6 +27,7 @@ from kbforge.related import MARKER
 from kbforge.synthesize import assemble, concept_path
 
 X, Y, Z = (concept_path(f"a:{n}") for n in "xyz")
+BY = concept_path("b:y")
 
 
 def _doc(
@@ -142,11 +143,11 @@ def test_a_symmetric_link_lands_on_the_targets_own_run(tmp_path):
 
     result, second = _run(tmp_path, [_doc("y", system="b")], name="b", links=links)
     assert isinstance(result, Published)
-    assert set(second.files) == {Y}  # B's run never touches A's concept
-    assert second.concepts[Y].links == [X]
-    assert f"- [x](/{X}) — same variant" in second.files[Y]
+    assert set(second.files) == {BY}  # B's run never touches A's concept
+    assert second.concepts[BY].links == [X]
+    assert f"- [x](/{X}) — same variant" in second.files[BY]
     assert (
-        f"{Y}: links to a:x (system a); merge that system's review request "
+        f"{BY}: links to a:x (system a); merge that system's review request "
         "first, or the link dangles until it does"
     ) in second.summary.grounding_notes
 
@@ -155,7 +156,7 @@ def test_a_cross_system_relation_now_links_instead_of_aborting(tmp_path):
     _run(tmp_path, [_doc("y", system="b")], name="b")
     result, change = _run(tmp_path, [_doc("x", relations=["b:y"])])
     assert isinstance(result, Published)
-    assert change.concepts[X].links == [Y]
+    assert change.concepts[X].links == [BY]
     assert any("links to b:y (system b)" in n for n in change.summary.grounding_notes)
 
 
@@ -218,8 +219,8 @@ def test_a_local_files_relation_gets_a_section(tmp_path):
         publish_config={"out_dir": str(tmp_path / "out")},
     )
     assert isinstance(result, Published)
-    text = (Path(result.url) / "concepts/a/overview.md").read_text("utf-8")
-    assert "- [B](/concepts/b/overview.md)" in text
+    text = (Path(result.url) / "concepts/local_files/a/overview.md").read_text("utf-8")
+    assert "- [B](/concepts/local_files/b/overview.md)" in text
 
 
 def test_links_never_reach_the_mirror(tmp_path):
@@ -294,7 +295,7 @@ def test_the_other_side_of_a_symmetric_link_is_picked_up_on_its_own_run(tmp_path
     result, change = _run(tmp_path, [_doc("x")], links=links)
     assert isinstance(result, Published)
     assert set(change.files) == {X}
-    assert change.concepts[X].links == [Y]
+    assert change.concepts[X].links == [BY]
     assert (
         f"{X}: re-synthesized because its links changed since it was last "
         "published; its own source is unchanged"
@@ -328,7 +329,7 @@ def test_a_target_tombstoned_in_another_system_drops_the_link_next_run(tmp_path)
     links = _links({"a:x": ["b:y"]})
     _run(tmp_path, [_doc("y", system="b")], name="b", links=links)
     _, linked = _run(tmp_path, [_doc("x")], links=links)
-    assert linked.concepts[X].links == [Y]
+    assert linked.concepts[X].links == [BY]
 
     _run(tmp_path, [_doc("y", system="b", deleted=True)], name="b", links=links)
     result, change = _run(tmp_path, [_doc("x")], links=links)
@@ -477,7 +478,7 @@ def test_a_cross_system_relation_arrives_without_links_yaml(tmp_path):
     result, change = _run(tmp_path, [x])
     assert isinstance(result, Published)
     assert set(change.files) == {X}
-    assert change.concepts[X].links == [Y]
+    assert change.concepts[X].links == [BY]
     assert read_links(tmp_path / "mirror", "a:x") == [("b:y", None)]
     assert isinstance(_run(tmp_path, [x])[0], NoOp)
 

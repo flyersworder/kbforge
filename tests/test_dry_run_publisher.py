@@ -85,3 +85,17 @@ def test_dry_run_never_has_an_open_request(tmp_path):
     assert (
         publisher.kbforge_open_request("sync/sys", {"out_dir": str(tmp_path)}) is None
     )
+
+
+def test_dry_run_reports_nothing_published(tmp_path):
+    """Its output directory is a preview, not a bundle anyone reads, so files an
+    earlier dry run left at old paths must not stop this one."""
+    old = tmp_path / "sync-sys" / "concepts" / "x" / "overview.md"
+    old.parent.mkdir(parents=True)
+    old.write_text("x", "utf-8")
+    assert (
+        DryRunPublisher().kbforge_published_paths(
+            "sync/sys", {"out_dir": str(tmp_path)}
+        )
+        == frozenset()
+    )

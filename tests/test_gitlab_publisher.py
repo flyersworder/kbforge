@@ -470,3 +470,52 @@ def test_publisher_open_request_resolves_the_branch_and_asks_the_client(monkeypa
     config = {"repo": "acme/kb", "branch": "kb/sync"}
     assert GitLabPublisher().kbforge_open_request("sync/sys", config) == "9"
     assert seen == ["kb/sync"]
+
+
+def test_list_paths_reads_the_refs_tree(monkeypatch):
+    monkeypatch.setenv("GITLAB_TOKEN", "t")
+    client, transport = _client({TREE_PAGE_1: _blobs("concepts/x.md")})
+    assert client.list_paths("sync/a") == {"concepts/x.md"}
+    assert "ref=sync%2Fa" in transport.calls[0]["url"]
+    assert {c["method"] for c in transport.calls} == {"GET"}
+
+
+def test_a_base_path_nobody_published_to_yet_is_an_empty_listing(monkeypatch):
+    """A brand-new project: GitLab answers 404 for a folder that is not there."""
+    monkeypatch.setenv("GITLAB_TOKEN", "t")
+    client, _ = _client(
+        {}, errors={TREE_PAGE_1: ForgeError(404, "u", "nope")}, base_path="kb"
+    )
+    assert client.list_paths("main") == set()
+
+
+def test_list_paths_raises_on_a_truncated_listing(monkeypatch):
+    monkeypatch.setenv("GITLAB_TOKEN", "t")
+    monkeypatch.setattr(gitlab_module, "_TREE_PAGE_SIZE", 1)
+    monkeypatch.setattr(gitlab_module, "_TREE_MAX_PAGES", 1)
+    client, _ = _client({TREE_PAGE_1: _blobs("a.md")})
+    with pytest.raises(TreeListingTruncatedError):
+        client.list_paths("main")
+
+
+def test_publisher_published_paths_resolves_the_branch_and_asks(monkeypatch):
+    monkeypatch.setenv("GITLAB_TOKEN", "t")
+
+    class _Client:
+        def __init__(self, cfg):
+            pass
+
+        def default_branch(self):
+            return "main"
+
+        def find_open_pr(self, branch):
+            assert branch == "sync/sys"
+            return None
+
+        def list_paths(self, ref):
+            return {"kb/concepts/x.md", "other.md"}
+
+    monkeypatch.setattr(gitlab_module, "GitLabClient", _Client)
+    assert GitLabPublisher().kbforge_published_paths(
+        "sync/sys", {"repo": "acme/kb", "base_path": "kb"}
+    ) == {"concepts/x.md"}

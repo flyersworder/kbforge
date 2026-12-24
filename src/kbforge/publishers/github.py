@@ -19,6 +19,7 @@ from kbforge.publishers.forge import (
     build_config,
     open_request,
     publish_to_forge,
+    published_paths,
 )
 
 DEFAULTS = {"api_base": "https://api.github.com", "token_env": "GITHUB_TOKEN"}
@@ -96,6 +97,10 @@ class GitHubClient:
                 "enough to list, such as a dedicated knowledge repository."
             )
         return {e["path"] for e in tree.get("tree", []) if e.get("type") == "blob"}
+
+    def list_paths(self, ref: str) -> set[str]:
+        head = self._call("GET", f"/repos/{self._repo}/commits/{_ref_path(ref)}")
+        return self._existing_paths(head["commit"]["tree"]["sha"])
 
     def put_files(
         self,
@@ -226,3 +231,8 @@ class GitHubPublisher:
     def kbforge_open_request(self, branch_hint: str, config: dict) -> str | None:
         cfg = build_config(config, DEFAULTS)
         return open_request(GitHubClient(cfg), branch_hint, cfg)
+
+    @hookimpl
+    def kbforge_published_paths(self, branch_hint: str, config: dict) -> frozenset[str]:
+        cfg = build_config(config, DEFAULTS)
+        return published_paths(GitHubClient(cfg), branch_hint, cfg)

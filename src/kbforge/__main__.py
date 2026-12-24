@@ -29,6 +29,7 @@ from kbforge.chunking import load_chunking
 from kbforge.grounding import load_grounding, problems_for
 from kbforge.links import links_problems, load_links
 from kbforge.lock import mirror_lock
+from kbforge.migrate import cmd_migrate_paths
 from kbforge.pipeline import redo, run
 from kbforge.project import DEFAULT_FILE, ProjectError, load_project
 from kbforge.project_cli import (
@@ -265,10 +266,23 @@ def main(argv: list[str] | None = None) -> int:
         help="the documents directory (default: ./docs)",
     )
     _project_arg(i)
+    mp = sub.add_parser(
+        "migrate-paths",
+        help="move a bundle published before 0.18.0 to the paths with the system in "
+        "them; commits nothing",
+    )
+    mp.add_argument(
+        "--bundle",
+        default=".",
+        metavar="PATH",
+        help="the folder that holds concepts/, in a clean git checkout (default: .)",
+    )
     args = parser.parse_args(argv)
 
     if args.cmd == "list":
         return _list()
+    if args.cmd == "migrate-paths":
+        return cmd_migrate_paths(Path(args.bundle))
 
     subparsers = {"run": r, "redo": rd}
     if args.cmd in subparsers and args.connector is not None:
