@@ -24,7 +24,7 @@ from urllib.parse import unquote
 
 import yaml
 
-from kbforge.canonical import is_folder_name
+from kbforge.canonical import is_folder_name, is_git_name
 from kbforge.layout import legacy_concept_path
 from kbforge.related import _LINE, MARKER, _target
 from kbforge.synthesize import concept_path
@@ -61,7 +61,9 @@ def owner_id(front: dict) -> str | None:
     sources = front.get("sources")
     if isinstance(sources, list) and sources and isinstance(sources[0], dict):
         found = sources[0].get("id")
-        return found if isinstance(found, str) and ":" in found else None
+        if isinstance(found, str) and found.partition(":")[2].strip():
+            return found
+        return None
     resource = front.get("resource")
     if isinstance(resource, list) and resource and isinstance(resource[0], dict):
         system, native = resource[0].get("system"), resource[0].get("native_id")
@@ -175,6 +177,8 @@ def _blocked(moves: Mapping[str, str], files: Mapping[str, bytes]) -> list[str]:
         why = None
         if posixpath.normpath(new) != new or not new.startswith("concepts/"):
             why = "that is outside concepts/"
+        elif any(is_git_name(part) for part in new.split("/")):
+            why = "git reserves that name"
         elif new in staying:
             why = "another file is there and is not moving"
         elif new in first:
@@ -395,12 +399,16 @@ def _plan_checkout(bundle: Path) -> Migration:
     problems = plan.problems or _blocked_on_disk(bundle, moves)
     if not problems and moves:
         names = b"\0".join(os.fsencode(new) for new in moves.values())
-        ignored = _git(bundle, "check-ignore", "-z", "--stdin", stdin=names).stdout
-        problems = [
-            f"git ignores {os.fsdecode(name)}, so committing the move would lose it"
-            for name in ignored.split(b"\0")
-            if name
-        ]
+        asked = _git(bundle, "check-ignore", "-z", "--stdin", stdin=names)
+        if asked.returncode not in (0, 1):  # 1: nothing is ignored
+            why = os.fsdecode(asked.stderr).strip()
+            problems = [f"could not ask git what it ignores: {why}"]
+        else:
+            problems = [
+                f"git ignores {os.fsdecode(name)}, so committing the move would lose it"
+                for name in asked.stdout.split(b"\0")
+                if name
+            ]
     return replace(
         plan,
         moves=moves,

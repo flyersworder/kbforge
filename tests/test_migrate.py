@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from kbforge import grounding, links, llm_synthesizer, pipeline, synthesize
+from kbforge import grounding, links, llm_synthesizer, migrate, pipeline, synthesize
 from kbforge.__main__ import main
 from kbforge.connectors.local_files import LocalFilesConnector
 from kbforge.layout import legacy_concept_path
@@ -224,7 +224,24 @@ def test_files_kbforge_cannot_identify_are_left_and_listed():
     ]
 
 
-@pytest.mark.parametrize("system", ["..", ".", "", " ", "../..", "a/b", "a\\b", "a\0b"])
+@pytest.mark.parametrize(
+    "system",
+    [
+        "..",
+        ".",
+        "",
+        " ",
+        "../..",
+        "a/b",
+        "a\\b",
+        "a\0b",
+        ".git",
+        ".GIT",
+        ".git. ",
+        "git~1",
+        ".g\u200cit",
+    ],
+)
 def test_an_id_whose_system_is_not_a_folder_name_moves_nothing(system):
     """The id is file content, so anyone who can edit the bundle chooses it."""
     # YAML can escape a NUL; one in the body would make the file binary.
@@ -233,6 +250,18 @@ def test_an_id_whose_system_is_not_a_folder_name_moves_nothing(system):
     m = plan_migration(files)
     assert (m.moves, m.rewrites, m.problems) == ({}, {}, [])
     assert m.leftovers == [f"{P42}: the system in its id cannot be a folder name"]
+
+
+def test_an_id_without_a_native_part_does_not_claim_the_whole_folder():
+    """With `.git:` these three would have become a repository of their own."""
+    files = {
+        "concepts/overview.md": _concept(".git:"),
+        "concepts/HEAD": b"ref: refs/heads/main\n",
+        "concepts/config": b"[core]\n\tfsmonitor = ./x\n",
+    }
+    m = plan_migration(files)
+    assert (m.moves, m.problems) == ({}, [])
+    assert plan_migration({"concepts/overview.md": _concept("p: ")}).moves == {}
 
 
 def test_blocked_refuses_what_would_escape_or_overwrite():
@@ -244,6 +273,7 @@ def test_blocked_refuses_what_would_escape_or_overwrite():
         "concepts/4": "concepts/p/same",
         "concepts/5": "concepts/p/same",
         "concepts/6": "concepts/p/same/below",
+        "concepts/7": "concepts/p/.Git/config",
     }
     assert _blocked(moves, dict.fromkeys(moves, b"")) == [
         "concepts/1 cannot move to outside: that is outside concepts/",
@@ -252,6 +282,7 @@ def test_blocked_refuses_what_would_escape_or_overwrite():
         "concepts/5 cannot move to concepts/p/same: concepts/4 moves there too",
         "concepts/6 cannot move to concepts/p/same/below: concepts/p/same is a "
         "file, not a folder",
+        "concepts/7 cannot move to concepts/p/.Git/config: git reserves that name",
     ]
 
 
@@ -733,4 +764,22 @@ def test_a_failure_partway_says_how_to_restore(tmp_path, monkeypatch, capsys):
     assert "git reset --hard && git clean -fd" in out
     _git(repo, "reset", "--hard")
     _git(repo, "clean", "-fd")
+    assert _read(repo) == BUNDLE
+
+
+def test_a_git_that_cannot_say_what_it_ignores_is_a_refusal(
+    tmp_path, monkeypatch, capsys
+):
+    repo = _checkout(tmp_path / "kb", BUNDLE)
+    real = migrate._git
+
+    def broken(bundle, *args, stdin=None):
+        result = real(bundle, *args, stdin=stdin)
+        if args[0] == "check-ignore":
+            result.returncode, result.stderr = 128, b"fatal: no"
+        return result
+
+    monkeypatch.setattr(migrate, "_git", broken)
+    assert _migrate(repo) == 1
+    assert "could not ask git what it ignores: fatal: no" in capsys.readouterr().out
     assert _read(repo) == BUNDLE

@@ -82,10 +82,20 @@ class FetchContractError(RuntimeError):
     """A connector's fetch output violates the fetch-side contract."""
 
 
+def is_git_name(name: str) -> bool:
+    """Whether a file system may read `name` as `.git`: ignoring case, trailing
+    dots and spaces, and invisible characters, or by its Windows short name."""
+    visible = "".join(c for c in name if unicodedata.category(c) != "Cf")
+    return visible.casefold().rstrip(". ") in (".git", "git~1")
+
+
 def is_folder_name(system: str) -> bool:
     """Whether a system can be one segment of a bundle path."""
     return not (
-        is_blank(system) or system in (".", "..") or set(system) & {"/", "\\", "\0"}
+        is_blank(system)
+        or system in (".", "..")
+        or set(system) & {"/", "\\", "\0"}
+        or is_git_name(system)
     )
 
 
