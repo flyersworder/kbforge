@@ -156,13 +156,16 @@ def test_synthesizer_grounds_needs_no_llm_extra(monkeypatch):
     assert synthesizer_grounds("llm") is True
     assert synthesizer_grounds("stub") is False
     assert synthesizer_grounds("describe") is False
+    assert synthesizer_grounds("topic") is True
 
 
 def test_grounds_table_matches_the_classes():
     from kbforge.llm_synthesizer import DescribeSynthesizer, LLMSynthesizer
+    from kbforge.topic_synthesizer import TopicSynthesizer
 
     assert synthesizer_grounds("llm") == LLMSynthesizer.grounds
     assert synthesizer_grounds("describe") == DescribeSynthesizer.grounds
+    assert synthesizer_grounds("topic") == TopicSynthesizer.grounds
 
 
 def test_build_synthesizer_stub_is_none(tmp_path):

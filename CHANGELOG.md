@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Topic pages** (#44): `synthesizer: { name: topic }` writes one page per brief
+  from every document its grounding rule matches, with a footnote citation on
+  each claim (README, "Topic pages"). Documents too long for the prompt are read
+  to the end instead of cut, and what was read is cached.
+- New core law `okf-citations`: a topic page's footnotes, its definitions and its
+  `sources` must agree.
+
+### Changed
+
+- **A grounding rule's `{field}` accepts a list**, one phrase per entry. A list
+  field used to drop the phrase, so a rule that named one matched nothing by it;
+  after upgrading it can match, and rebuild the concepts it now grounds.
+
 ## [0.18.0] - 2026-12-24
 
 **Breaking: every bundle path changes, and a published bundle has to be moved

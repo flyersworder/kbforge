@@ -25,7 +25,9 @@ from kbforge.chunking import (
     snapshot,
     write_record,
 )
+from kbforge.citations import with_citations
 from kbforge.described import delete_described, write_described
+from kbforge.extracts import delete_extracts
 from kbforge.grounding import (
     GroundingConfig,
     declared_ids,
@@ -1066,6 +1068,17 @@ def _run(
                     "it does"
                 )
 
+    for path, doc_ids in proposal.cited.items():
+        own = {d.doc_id: d for d in changed_docs if concept_path(d.doc_id) == path}
+        cited_systems = {i.partition(":")[0] for i in doc_ids}
+        for other in sorted(cited_systems - {i.partition(":")[0] for i in own}):
+            proposal.summary.grounding_notes.append(
+                f"{path}: cites concepts of system {other}; merge that system's "
+                "open review request first, if there is one, or those links "
+                "dangle until it is merged"
+            )
+    with_citations(proposal, {i: d.title for i, d in by_id.items()})
+
     # Frame, not prose: rendered here so every synthesizer gets the same
     # section and none can forge it. Bound to the projection by
     # `validate._check_related_section` (architecture.md §7.4).
@@ -1175,6 +1188,7 @@ def _run(
         delete_sidecar(mirror_path, doc_id)
         delete_first_seen(mirror_path, doc_id)
         delete_described(mirror_path, doc_id)
+        delete_extracts(mirror_path, doc_id)
         delete_links(mirror_path, doc_id)
     # Held while a backlog remains: the next chunk re-fetches from the same
     # cursor, which §4.2's at-least-once replay makes harmless (§4.2 of the

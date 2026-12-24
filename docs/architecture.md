@@ -1037,7 +1037,8 @@ never the additive `kbforge_extra_validators` hook (§5.3). They are trust guara
 of the standard, so making them opt-in would make them optional — the same posture
 as the no-op and never-auto-merge rules. `synthesize` is a stage backed by a
 `Synthesizer` object injected into `run` — `StubSynthesizer` by default,
-`LLMSynthesizer` or `DescribeSynthesizer` (§7.3) optionally; when the LLM is
+`LLMSynthesizer`, `DescribeSynthesizer` (§7.3) or `TopicSynthesizer` (§7.6)
+optionally; when the LLM is
 used, it writes prose inside a kbforge-owned frame, and you *check* its
 output against the laws, you do not trust it to emit them (same posture as
 `assert_stability` for §4.3 law 1). A concept
@@ -1330,7 +1331,7 @@ match a pattern, so evidence that arrives run by run — a web article naming a
 product, a market report touching an application — can ground it without ever
 being enumerated up front. Rules live in the same grounding YAML, keyed
 `rules:`, and select owners by `for` (`type`, `system`, and/or `doc`, ANDed),
-candidates by `from.system`, and relevance by `match`: phrases with `{field}`
+candidates by `from.system`, and relevance by `match`: phrases with `{field}` (one per entry of a list field)
 placeholders filled from the owner's facets or the reserved `native_id`/`title`,
 matched case-insensitively on word boundaries against a candidate's title and
 text:
@@ -1767,7 +1768,8 @@ gone or its credentials unset.
 **`reset NAME`** forgets one source: its cursor and chunk slots, any slot an
 earlier config left behind for the same systems (a watermark that outlived its
 documents would skip them for good), the mirror documents of its systems with
-their `_grounding/`, `_links/`, `_described/` and `_first_seen/` entries, and its
+their `_grounding/`, `_links/`, `_described/`, `_extracts/` and `_first_seen/`
+entries, and its
 `sources.json` entry. It never contacts the forge. Its systems come from `sources.json`, else from the cursor's stamped
 `systems` and the chunk record's admitted ids; if neither knows, the slots go
 and the mirror is left as is. It must never remove what another source owns.
@@ -1789,6 +1791,62 @@ the mirror and the source alike.
   script and a queue, with no kbforge contract to satisfy.
 
 ---
+
+### 7.6 Topic pages
+
+`TopicSynthesizer` (`topic`) reads a source document as a **brief** and writes
+one page answering it from the documents that ground it (§7.1). `llm` cannot do
+this job: it treats grounding as context for its own document, and cuts every
+document to an equal share of `max_source_chars`. Seven long reports whose finding
+sat at the end gave a page that listed all seven as sources and had seen none of
+the findings.
+
+**Choosing documents is not new.** A grounding rule does it, so drift, the no-op
+rule and the review notes apply unchanged. `match: ["{phrases}"]` takes each
+entry of a list field as a phrase of its own, so one rule serves every brief.
+Choosing by tag is deferred: with tags a model assigned, what a page is built
+from would rest on a model's judgement.
+
+**Reading.** A document that fits its share goes in whole; what it leaves unused
+goes to the others. A longer one is read to the end in windows of
+`max_source_chars`, by a call that returns only passage numbers. kbforge copies
+the passages, so an extract is always the document's own words. A number that does
+not exist is retried and then fails the run. Too large a selection is asked for
+again once, then cut by relevance and disclosed.
+
+What was picked is cached in `mirror/_extracts/`, one record per topic, keyed by
+the brief's text and each document's `content_hash`: one new report costs one
+reading, not all of them. The synthesizer writes this record itself, before the
+review request exists, unlike every other sidecar. It is keyed by content and
+says nothing about the bundle, and a run that fails at the last document must not
+pay for the rest again. `reset` and a tombstone delete it. Editing `model` does
+not invalidate it, for the reason §7.3 gives.
+
+**Citing.** Every paragraph, list item and table must cite. The model writes
+`[^2]`; kbforge turns it into an OKF footnote whose label is the `id` of a
+`sources` entry (percent-encoded where markdown needs it) and renders the
+definition, a link to the cited concept. `sources` lists the brief and what the
+page cites; what matched and was not cited is a review note. `_check_citations`
+(`okf-citations`) binds the footnotes in the file to `sources`. It proves that a
+claim names a real source, not that the source supports it: that is the
+reviewer's job, and the link is there to make it quick.
+
+**Frame.** The title is the brief's, and `type` is `topic` unless the source says
+otherwise. What the brief asks and no document answers goes under `## Not
+covered` and into the review request's gaps. A brief that nothing matches, or no
+document speaks to, still gets a page saying so, without a call to write it:
+skipping it would leave an earlier version, citing documents that no longer
+match, in the bundle.
+
+Both calls run with thinking off. `max_tokens` counts a model's private
+reasoning, and measured on this repository's docs a third of the reading calls
+spent all 4,096 tokens there and answered nothing; without it none of 44 failed.
+A model that always thinks ignores the setting and may need a larger
+`max_tokens`.
+
+A definition links to a concept of another system, so it dangles until that
+system's review request is merged. This is §7.4's merge-order window, disclosed in
+the same way.
 
 ## 8. Connection to the agent-contracts family
 

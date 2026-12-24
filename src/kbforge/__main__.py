@@ -188,8 +188,8 @@ def main(argv: list[str] | None = None) -> int:
         "--synthesizer",
         choices=list(SYNTHESIZERS),
         default=None,
-        help="stub (default), llm, or describe (stub body + model-written "
-        "description and tags)",
+        help="stub (default), llm, describe (stub body + model-written "
+        "description and tags), or topic (a cited page per topic brief)",
     )
     r.add_argument(
         "--llm-set",

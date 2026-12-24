@@ -104,6 +104,10 @@ class ProposedChange(BaseModel):
     """Keyed by concept path. Persisted by the pipeline after publish, only for
     paths in `files` whose record names the document that path belongs to; a
     synthesizer never writes mirror state itself."""
+    cited: dict[str, list[str]] = Field(default_factory=dict)
+    """Concept path to the doc_ids its body cites, in order of appearance. The
+    pipeline renders their footnote definitions, and `validate` binds a listed
+    path's footnotes and `sources` to each other (architecture.md §7.6)."""
 
 
 class Cursor(BaseModel):

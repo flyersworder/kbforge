@@ -132,14 +132,50 @@ def _strip_title_heading(body: str, title: str) -> str:
     return body
 
 
-def _wrap_output(mode: str):
-    from pydantic_ai import NativeOutput, PromptedOutput
-
-    if mode == "native":
-        return NativeOutput(SynthesizedConcept)
-    if mode == "prompted":
-        return PromptedOutput(SynthesizedConcept)
-    return SynthesizedConcept  # tool mode (default)
+def build_agent(
+    config: LLMConfig,
+    output: type[BaseModel],
+    instructions: str,
+    model: Model | None = None,
+    *,
+    thinking: bool | None = None,
+) -> Agent[Any, Any]:
+    """`model` is for tests: a scripted model exercises the real agent, retries
+    included, without a network call. `thinking=None` leaves it to the model."""
+    try:
+        from pydantic_ai import Agent, NativeOutput, PromptedOutput
+        from pydantic_ai.models.openai import OpenAIChatModel
+        from pydantic_ai.providers.litellm import LiteLLMProvider
+        from pydantic_ai.settings import ModelSettings
+    except ImportError as exc:  # pragma: no cover - guarded by the extra
+        raise ImportError(
+            "this synthesizer requires the LLM extra: pip install 'kbforge[llm]'"
+        ) from exc
+    if model is None:
+        model = OpenAIChatModel(
+            config.model,
+            provider=LiteLLMProvider(
+                api_base=config.api_base,
+                api_key=os.environ.get(config.api_key_env),
+            ),
+        )
+    output_type: Any = output  # tool mode (default)
+    if config.output_mode == "native":
+        output_type = NativeOutput(output)
+    elif config.output_mode == "prompted":
+        output_type = PromptedOutput(output)
+    settings = ModelSettings(
+        temperature=config.temperature, max_tokens=config.max_tokens
+    )
+    if thinking is not None:
+        settings["thinking"] = thinking
+    return Agent(
+        model,
+        output_type=output_type,
+        retries=config.output_retries,
+        instructions=instructions,
+        model_settings=settings,
+    )
 
 
 def _retry_reason(part: RetryPromptPart) -> str:
@@ -158,21 +194,30 @@ def _retry_reason(part: RetryPromptPart) -> str:
 
 
 def _run_agent(
-    agent: Agent[Any, Any], config: LLMConfig, doc: CanonicalDocument, prompt: str
+    agent: Agent[Any, Any],
+    config: LLMConfig,
+    doc: CanonicalDocument,
+    prompt: str,
+    *,
+    deps: Any = None,
+    reading: str = "",
 ) -> Any:
-    """Shared by both LLM synthesizers: run the agent once, and on exhausted
+    """Shared by the LLM synthesizers: run the agent once, and on exhausted
     retries name where synthesis failed and why (truncated vs. invalid), so a
-    consumer reading `SynthesisError` knows which knob to turn."""
+    consumer reading `SynthesisError` knows which knob to turn. `reading` names
+    the other document a call was about, `deps` is what its validator needs."""
     from pydantic_ai import capture_run_messages
     from pydantic_ai.exceptions import UnexpectedModelBehavior
     from pydantic_ai.messages import ModelRequest, ModelResponse, RetryPromptPart
 
     with capture_run_messages() as messages:
         try:
-            return agent.run_sync(prompt).output
+            return agent.run_sync(prompt, deps=deps).output
         except UnexpectedModelBehavior as exc:
             attempts = [m for m in messages if isinstance(m, ModelResponse)]
             where = f"{concept_path(doc.doc_id)} ({config.model})"
+            if reading:
+                where += f", reading {reading}"
             last = attempts[-1].usage.output_tokens if attempts else 0
             # The provider reports finish_reason=tool_call even when it cut
             # the output off, so a response that used the whole budget is
@@ -213,34 +258,8 @@ class LLMSynthesizer:
 
     @staticmethod
     def _build_agent(config: LLMConfig, model: Model | None = None) -> Agent[Any, Any]:
-        """`model` is for tests: a scripted model exercises the real agent,
-        retries included, without a network call."""
-        try:
-            from pydantic_ai import Agent
-            from pydantic_ai.models.openai import OpenAIChatModel
-            from pydantic_ai.providers.litellm import LiteLLMProvider
-            from pydantic_ai.settings import ModelSettings
-        except ImportError as exc:  # pragma: no cover - guarded by the extra
-            raise ImportError(
-                "LLMSynthesizer requires the LLM extra: pip install 'kbforge[llm]'"
-            ) from exc
-        if model is None:
-            model = OpenAIChatModel(
-                config.model,
-                provider=LiteLLMProvider(
-                    api_base=config.api_base,
-                    api_key=os.environ.get(config.api_key_env),
-                ),
-            )
-        return Agent(
-            model,
-            output_type=_wrap_output(config.output_mode),
-            retries=config.output_retries,
-            instructions=_with_instructions(_INSTRUCTIONS, config),
-            model_settings=ModelSettings(
-                temperature=config.temperature, max_tokens=config.max_tokens
-            ),
-        )
+        instructions = _with_instructions(_INSTRUCTIONS, config)
+        return build_agent(config, SynthesizedConcept, instructions, model)
 
     grounds = True
     """Reads grounding documents and writes a body informed by them (§7)."""
@@ -451,38 +470,8 @@ class DescribeSynthesizer:
     def _build_agent(
         config: DescribeConfig, model: Model | None = None
     ) -> Agent[Any, Any]:
-        try:
-            from pydantic_ai import Agent
-            from pydantic_ai.models.openai import OpenAIChatModel
-            from pydantic_ai.providers.litellm import LiteLLMProvider
-            from pydantic_ai.settings import ModelSettings
-        except ImportError as exc:  # pragma: no cover - guarded by the extra
-            raise ImportError(
-                "DescribeSynthesizer requires the LLM extra: pip install 'kbforge[llm]'"
-            ) from exc
-        if model is None:
-            model = OpenAIChatModel(
-                config.model,
-                provider=LiteLLMProvider(
-                    api_base=config.api_base,
-                    api_key=os.environ.get(config.api_key_env),
-                ),
-            )
-        output: Any = DescribedConcept
-        if config.output_mode != "tool":
-            from pydantic_ai import NativeOutput, PromptedOutput
-
-            wrap = NativeOutput if config.output_mode == "native" else PromptedOutput
-            output = wrap(DescribedConcept)
-        return Agent(
-            model,
-            output_type=output,
-            retries=config.output_retries,
-            instructions=_describe_instructions(config),
-            model_settings=ModelSettings(
-                temperature=config.temperature, max_tokens=config.max_tokens
-            ),
-        )
+        instructions = _describe_instructions(config)
+        return build_agent(config, DescribedConcept, instructions, model)
 
     def _check(self, out: DescribedConcept) -> DescribedConcept:
         from pydantic_ai import ModelRetry

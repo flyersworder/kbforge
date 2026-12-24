@@ -18,7 +18,13 @@ from kbforge.canonical import FetchContractError, StabilityError
 from kbforge.chunking import ChunkRecordError
 from kbforge.grounding import GroundingConfig, load_grounding
 from kbforge.links import LinksConfig, load_links
-from kbforge.llm_synthesizer import SynthesisError
+from kbforge.llm_synthesizer import (
+    DescribeConfig,
+    DescribeSynthesizer,
+    LLMConfig,
+    LLMSynthesizer,
+    SynthesisError,
+)
 from kbforge.lock import MirrorLocked
 from kbforge.pipeline import (
     Aborted,
@@ -35,6 +41,7 @@ from kbforge.pipeline import (
 from kbforge.publishers._http import PublishError
 from kbforge.publishers.forge import PathError
 from kbforge.synthesize import Synthesizer
+from kbforge.topic_synthesizer import TopicSynthesizer
 
 
 def connectors_of(pm: pluggy.PluginManager) -> dict[str, ConnectorProtocol]:
@@ -64,6 +71,7 @@ SYNTHESIZERS = {
     "stub": "deterministic, no LLM",
     "llm": "Pydantic AI (needs kbforge[llm])",
     "describe": "stub body, model-written description and tags (needs kbforge[llm])",
+    "topic": "a cited page per topic brief, from matching documents (kbforge[llm])",
 }
 """One table for `--synthesizer` choices, `kbforge list` and the project file:
 two hand-kept lists let `describe` reach the first and not the second."""
@@ -77,25 +85,25 @@ class SetupError(Exception):
 # Which synthesizers read grounding documents. A table rather than an import of
 # `kbforge.llm_synthesizer` classes so asking needs no `kbforge[llm]`; a test
 # pins it to the classes' own `grounds` attributes.
-_GROUNDS = {"stub": False, "llm": True, "describe": False}
+_GROUNDS = {"stub": False, "llm": True, "describe": False, "topic": True}
 
 
 def synthesizer_grounds(name: str) -> bool:
     return _GROUNDS.get(name, False)
 
 
+def llm_config_class(name: str) -> type[LLMConfig] | None:
+    """The settings a synthesizer takes, or None for `stub`, which takes none."""
+    if name not in ("llm", "describe", "topic"):
+        return None
+    return DescribeConfig if name == "describe" else LLMConfig
+
+
 def build_synthesizer(name: str, settings: dict, mirror: Path) -> Synthesizer | None:
     """None for `stub`: `run()` defaults to StubSynthesizer."""
-    if name not in ("llm", "describe"):
+    config_cls = llm_config_class(name)
+    if config_cls is None:
         return None
-    from kbforge.llm_synthesizer import (
-        DescribeConfig,
-        DescribeSynthesizer,
-        LLMConfig,
-        LLMSynthesizer,
-    )
-
-    config_cls = DescribeConfig if name == "describe" else LLMConfig
     try:
         llm_cfg = config_cls(**settings)
     except (ValueError, TypeError) as exc:
@@ -106,6 +114,8 @@ def build_synthesizer(name: str, settings: dict, mirror: Path) -> Synthesizer | 
     try:
         if isinstance(llm_cfg, DescribeConfig):
             return DescribeSynthesizer(llm_cfg, mirror=mirror)
+        if name == "topic":
+            return TopicSynthesizer(llm_cfg, mirror=mirror)
         return LLMSynthesizer(llm_cfg)
     except ImportError as exc:
         raise SetupError(str(exc)) from None

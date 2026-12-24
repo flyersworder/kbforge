@@ -27,7 +27,7 @@ import yaml
 
 from kbforge.canonical import is_folder_name, is_git_name
 from kbforge.layout import legacy_concept_path
-from kbforge.related import _LINE, MARKER, _target
+from kbforge.related import _LINE, MARKER, link_target
 from kbforge.synthesize import concept_path
 
 _FRONT = re.compile(r"\A\ufeff?---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)", re.S)
@@ -135,7 +135,7 @@ def _rewrite_section(body: str, moved: Mapping[str, str]) -> tuple[str, int]:
         new = match and moved.get(posixpath.normpath(unquote(match.group(1))))
         if match and new:
             head, tail = lines[i][: match.start(1)], lines[i][match.end(1) :]
-            lines[i] = head + _target(new) + tail
+            lines[i] = head + link_target(new) + tail
             count += 1
     return "".join(lines), count
 

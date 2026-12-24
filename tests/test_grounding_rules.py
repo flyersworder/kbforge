@@ -108,7 +108,7 @@ def test_template_fields():
     assert template_fields("a}") is None
 
 
-from kbforge.grounding import fill, rule_matches  # noqa: E402
+from kbforge.grounding import fills, rule_matches  # noqa: E402
 
 
 def _doc(doc_id, title="T", text="", structured=None, deleted=False):
@@ -147,16 +147,16 @@ def _ids(matches):
 
 
 def test_fill_uses_facets_and_reserved_names():
-    assert fill("{native_id}", PRODUCT) == "IMC300"
-    assert fill("{title}", PRODUCT) == "IMC300 motor controller"
-    assert fill("{family} drivers", PRODUCT) == "MOTIX drivers"
-    assert fill("traction inverter", PRODUCT) == "traction inverter"
+    assert fills("{native_id}", PRODUCT) == ["IMC300"]
+    assert fills("{title}", PRODUCT) == ["IMC300 motor controller"]
+    assert fills("{family} drivers", PRODUCT) == ["MOTIX drivers"]
+    assert fills("traction inverter", PRODUCT) == ["traction inverter"]
 
 
 @pytest.mark.parametrize("template", ["{missing}", "{blank}", "x {missing}"])
 def test_a_phrase_with_a_missing_or_blank_field_is_dropped(template):
     owner = _doc("sql:A", structured={"type": "product", "blank": "  "})
-    assert fill(template, owner) is None
+    assert fills(template, owner) == []
 
 
 def test_matching_is_case_insensitive_and_on_word_boundaries():
@@ -496,3 +496,13 @@ def test_an_explicit_doc_does_not_consume_a_rules_newest_slot():
     docs, notes = resolve_all(owner, cfg, _by_id(owner, x, y, z), seen)
     assert [d.doc_id for d in docs] == ["web:x", "web:y", "web:z"]
     assert not any("capped" in n for n in notes)
+
+
+def test_a_list_field_fills_one_phrase_per_entry():
+    """A topic brief carries its own phrases, so one rule serves every topic."""
+    phrases = ["SiC MOSFET", " ", 800, None, "GaN"]
+    owner = _doc("t:sic", "SiC", structured={"phrases": phrases})
+    assert fills("{phrases}", owner) == ["SiC MOSFET", "800", "GaN"]
+    assert fills("{phrases} for {title}", owner)[0] == "SiC MOSFET for SiC"
+    assert fills("{missing}", owner) == []
+    assert fills("plain", owner) == ["plain"]
