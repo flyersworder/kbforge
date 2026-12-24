@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-24
+
 **Breaking: every bundle path changes, and a published bundle has to be moved
 once.** Merge open kbforge requests, upgrade every machine that runs kbforge, run
 `kbforge migrate-paths` in a clean checkout of the bundle repository, and merge
@@ -997,7 +999,8 @@ production protocol.
   --set KEY=VALUE ...` resolves the connector from the registry and takes YAML-typed
   config, with no per-connector knowledge in the CLI.
 
-[Unreleased]: https://github.com/flyersworder/kbforge/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/flyersworder/kbforge/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/flyersworder/kbforge/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/flyersworder/kbforge/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/flyersworder/kbforge/compare/v0.15.1...v0.16.0
 [0.15.1]: https://github.com/flyersworder/kbforge/compare/v0.15.0...v0.15.1
