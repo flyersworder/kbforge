@@ -12,14 +12,19 @@ byte, since a reviewer should see renames, not reformatting."""
 
 from __future__ import annotations
 
+import os
 import posixpath
 import re
+import subprocess
+import tempfile
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from pathlib import Path
 from urllib.parse import unquote
 
 import yaml
 
+from kbforge.canonical import is_folder_name
 from kbforge.layout import legacy_concept_path
 from kbforge.related import _LINE, MARKER, _target
 from kbforge.synthesize import concept_path
@@ -56,7 +61,7 @@ def owner_id(front: dict) -> str | None:
     sources = front.get("sources")
     if isinstance(sources, list) and sources and isinstance(sources[0], dict):
         found = sources[0].get("id")
-        return found if isinstance(found, str) else None
+        return found if isinstance(found, str) and ":" in found else None
     resource = front.get("resource")
     if isinstance(resource, list) and resource and isinstance(resource[0], dict):
         system, native = resource[0].get("system"), resource[0].get("native_id")
@@ -153,31 +158,34 @@ def _rewrite(text: str, moved: Mapping[str, str]) -> tuple[str, int] | None:
     return text[: match.start(1)] + front + body, in_front + in_body
 
 
-def _above(path: str, folders: Mapping[str, str]) -> str | None:
-    """The nearest folder above `path` that holds a concept."""
-    folder = posixpath.dirname(path)
-    while folder:
-        if folder in folders:
-            return folder
-        folder = posixpath.dirname(folder)
-    return None
+def _folders_above(path: str) -> list[str]:
+    """Nearest first; of a relative path."""
+    parts = path.split("/")[:-1]
+    return ["/".join(parts[:n]) for n in range(len(parts), 0, -1)]
 
 
 def _blocked(moves: Mapping[str, str], files: Mapping[str, bytes]) -> list[str]:
+    """Why these moves would lose or misplace a file. Every destination has to be
+    under `concepts/`, free, and used once."""
+    occupied = (files.keys() - moves.keys()) | set(moves.values())
     staying = files.keys() - moves.keys()
+    first: dict[str, str] = {}
     problems = []
     for old, new in moves.items():
-        if new in staying:
-            problems.append(
-                f"{old} cannot move to {new}: another file is there and is not moving"
-            )
-        folder = posixpath.dirname(new)
-        while folder:
-            if folder in staying:
-                problems.append(
-                    f"{old} cannot move to {new}: {folder} is a file, not a folder"
-                )
-            folder = posixpath.dirname(folder)
+        why = None
+        if posixpath.normpath(new) != new or not new.startswith("concepts/"):
+            why = "that is outside concepts/"
+        elif new in staying:
+            why = "another file is there and is not moving"
+        elif new in first:
+            why = f"{first[new]} moves there too"
+        else:
+            above = [f for f in _folders_above(new) if f in occupied]
+            if above:
+                why = f"{above[0]} is a file, not a folder"
+        first.setdefault(new, old)
+        if why:
+            problems.append(f"{old} cannot move to {new}: {why}")
     return problems
 
 
@@ -200,6 +208,10 @@ def plan_migration(files: Mapping[str, bytes]) -> Migration:
         if doc_id is None:
             leftovers.append(f"{path}: no kbforge id in its frontmatter")
             continue
+        # An id is file content: `../..:x` must not choose where a file goes.
+        if not is_folder_name(doc_id.partition(":")[0]):
+            leftovers.append(f"{path}: the system in its id cannot be a folder name")
+            continue
         old = posixpath.normpath(legacy_concept_path(doc_id))
         new = posixpath.normpath(concept_path(doc_id))
         if path == new:
@@ -221,7 +233,7 @@ def plan_migration(files: Mapping[str, bytes]) -> Migration:
     for path in sorted(files):
         if path in owners:
             continue
-        folder = _above(path, folders)
+        folder = next((f for f in _folders_above(path) if f in folders), None)
         if folder is not None and folders[folder] != folder:
             moves[path] = folders[folder] + path[len(folder) :]
 
@@ -278,7 +290,7 @@ def _mentions(
                 for form in (ref, unquote(ref))
             }
             written = path in rewrites and line not in original
-            stale = refs & moved.keys() - (current if written else set())
+            stale = (refs & moved.keys()) - (current if written else set())
             if stale or ("concepts/" in line and any(o in line for o in others)):
                 if path == "index.md":
                     found.append("index.md: run `okfquery index` again")
@@ -326,3 +338,157 @@ def _broken(
         if after not in new_tree or (before in moves and after != expected):
             broken.append(target)
     return broken
+
+
+UNDO = "git reset --hard && git clean -fd"
+REVIEW = "git add -A && git diff --cached -M -l0"
+
+
+def _git(bundle: Path, *args: str, stdin: bytes | None = None):
+    return subprocess.run(
+        ["git", *args], cwd=bundle, input=stdin, capture_output=True, check=False
+    )
+
+
+def _unusable(bundle: Path) -> str | None:
+    """Why this folder cannot be migrated safely, or None. The whole repository
+    has to be clean, not just the bundle: that is what makes the undo exact."""
+    if not bundle.is_dir():
+        return f"{bundle} is not a folder"
+    try:
+        inside = _git(bundle, "rev-parse", "--is-inside-work-tree")
+        # Explicit, because a user's config can hide untracked files.
+        status = _git(bundle, "status", "--porcelain", "--untracked-files=normal")
+    except OSError as exc:
+        return f"could not run git: {exc}"
+    if inside.returncode or inside.stdout.strip() != b"true" or status.returncode:
+        why = os.fsdecode(inside.stderr or status.stderr).strip()
+        return f"{bundle} is not in a git checkout" + (f" ({why})" if why else "")
+    if status.stdout:
+        return f"{bundle} has uncommitted changes; commit or stash them first"
+    if not (bundle / "concepts").is_dir():
+        return (
+            f"{bundle} has no concepts/ folder; point --bundle at the folder that "
+            "holds it"
+        )
+    return None
+
+
+def _plan_checkout(bundle: Path) -> Migration:
+    """`plan_migration` over the tracked files, plus what only the disk and git
+    know: files git does not track, links, and ignore rules."""
+    listed = _git(bundle, "ls-files", "-z").stdout.split(b"\0")
+    tracked = [os.fsdecode(name) for name in listed if name]
+    absent = [p for p in tracked if not os.path.lexists(bundle / p)]
+    if absent:
+        return Migration(
+            problems=[f"{p} is in git but not in this checkout" for p in absent]
+        )
+    odd = {
+        p for p in tracked if (bundle / p).is_symlink() or not (bundle / p).is_file()
+    }
+    plan = plan_migration(
+        {p: b"" if p in odd else (bundle / p).read_bytes() for p in tracked}
+    )
+    stuck = sorted(odd & plan.moves.keys())
+    moves = {old: new for old, new in plan.moves.items() if old not in odd}
+    problems = plan.problems or _blocked_on_disk(bundle, moves)
+    if not problems and moves:
+        names = b"\0".join(os.fsencode(new) for new in moves.values())
+        ignored = _git(bundle, "check-ignore", "-z", "--stdin", stdin=names).stdout
+        problems = [
+            f"git ignores {os.fsdecode(name)}, so committing the move would lose it"
+            for name in ignored.split(b"\0")
+            if name
+        ]
+    return replace(
+        plan,
+        moves=moves,
+        problems=problems,
+        leftovers=plan.leftovers + [f"{p}: not a regular file" for p in stuck],
+    )
+
+
+def _blocked_on_disk(bundle: Path, moves: Mapping[str, str]) -> list[str]:
+    problems: set[str] = set()
+    for old, new in moves.items():
+        if new not in moves and os.path.lexists(bundle / new):
+            problems.add(
+                f"{old} cannot move to {new}: a file git does not track is there"
+            )
+        for folder in _folders_above(new):
+            here = bundle / folder
+            # A link is refused too: writing through it can leave the bundle.
+            if here.is_symlink() or (
+                folder not in moves and here.exists() and not here.is_dir()
+            ):
+                problems.add(
+                    f"{old} cannot move to {new}: {folder} is not a plain folder"
+                )
+    return sorted(problems)
+
+
+def apply_migration(bundle: Path, m: Migration) -> None:
+    """Carry out a plan without problems. Every file is set aside before any is
+    put down, because one concept's old path can be another's new one."""
+    aside = Path(tempfile.mkdtemp(prefix=".kbforge-migrate-", dir=bundle))
+    order = list(m.moves.items())
+    for i, (old, _) in enumerate(order):
+        os.replace(bundle / old, aside / str(i))
+    for i, (_, new) in enumerate(order):
+        (bundle / new).parent.mkdir(parents=True, exist_ok=True)
+        os.replace(aside / str(i), bundle / new)
+    aside.rmdir()
+    for path, content in m.rewrites.items():
+        (bundle / path).write_bytes(content)
+    for old in m.moves:
+        folder = posixpath.dirname(old)
+        while folder not in ("", "concepts"):
+            try:
+                (bundle / folder).rmdir()
+            except OSError:  # not empty, or already gone with an earlier file
+                if (bundle / folder).exists():
+                    break
+            folder = posixpath.dirname(folder)
+
+
+def _count(n: int, noun: str) -> str:
+    return f"{n} {noun}" + ("" if n == 1 else "s")
+
+
+def cmd_migrate_paths(bundle: Path) -> int:
+    """0 done or nothing to do, 1 refused or failed, 2 done but some files need
+    a person."""
+    why = _unusable(bundle)
+    m = Migration(problems=[why]) if why else _plan_checkout(bundle)
+    if m.problems:
+        print("Refused, nothing was changed:")
+        print(*(f"  {p}" for p in m.problems), sep="\n")
+        return 1
+
+    changed = bool(m.moves or m.rewrites)
+    if changed:
+        try:
+            apply_migration(bundle, m)
+        except OSError as exc:
+            print(f"Stopped partway: {exc}")
+            print(f"Restore the bundle folder by running in it: {UNDO}")
+            return 1
+        others = len(m.moves) - m.concepts
+        print(
+            f"Moved {_count(m.concepts, 'concept')} and "
+            f"{_count(others, 'other file')}; retargeted {_count(m.links, 'link')}."
+        )
+    else:
+        print("nothing to move")
+    if m.leftovers:
+        print(f"\n{_count(len(m.leftovers), 'file')} left for you to move or delete:")
+        print(*(f"  {line}" for line in m.leftovers), sep="\n")
+    if m.mentions:
+        print(f"\n{_count(len(m.mentions), 'other reference')} to check by hand:")
+        print(*(f"  {line}" for line in m.mentions), sep="\n")
+    if changed:
+        print(f"\nIn the bundle folder, to review: {REVIEW}")
+        print(f"To undo: {UNDO}")
+        print("Then commit this and open a request; kbforge does neither.")
+    return 2 if m.leftovers else 0

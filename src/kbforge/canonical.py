@@ -82,6 +82,13 @@ class FetchContractError(RuntimeError):
     """A connector's fetch output violates the fetch-side contract."""
 
 
+def is_folder_name(system: str) -> bool:
+    """Whether a system can be one segment of a bundle path."""
+    return not (
+        is_blank(system) or system in (".", "..") or set(system) & {"/", "\\", "\0"}
+    )
+
+
 def assert_fetch_contract(docs: Sequence[CanonicalDocument], *, complete: bool) -> None:
     """Fetch-side law: what a connector hands the mirror must be identifiable,
     and honest about its own coverage.
@@ -120,7 +127,7 @@ def assert_fetch_contract(docs: Sequence[CanonicalDocument], *, complete: bool) 
             raise FetchContractError(f"record has no native_id: doc_id={doc.doc_id}")
         # The doc_id's prefix, not `anchor.system`: it is what the path renders.
         system = doc.doc_id.partition(":")[0]
-        if is_blank(system) or system in (".", "..") or set(system) & {"/", "\\"}:
+        if not is_folder_name(system):
             raise FetchContractError(
                 f"system {system!r} cannot be a bundle folder: doc_id={doc.doc_id!r}"
             )

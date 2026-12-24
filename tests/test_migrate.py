@@ -1,17 +1,20 @@
 """`kbforge migrate-paths`: a bundle from the pre-0.18.0 paths to the paths with
 the system in them (architecture.md §5.4)."""
 
+import os
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
 import yaml
 
 from kbforge import grounding, links, llm_synthesizer, pipeline, synthesize
+from kbforge.__main__ import main
 from kbforge.connectors.local_files import LocalFilesConnector
 from kbforge.layout import legacy_concept_path
 from kbforge.links import LinksConfig
-from kbforge.migrate import Migration, owner_id, plan_migration
+from kbforge.migrate import Migration, _blocked, owner_id, plan_migration
 from kbforge.pipeline import Published, run
 from kbforge.publishers.dry_run import DryRunPublisher
 from kbforge.related import MARKER, render_section
@@ -147,6 +150,7 @@ def test_owner_id_reads_sources_then_the_pre_0_5_resource_list():
     assert owner_id({"resource": "https://x"}) is None
     assert owner_id({"title": "x"}) is None
     assert owner_id({"sources": []}) is None
+    assert owner_id({"sources": [{"id": "not-ours"}]}) is None
     assert owner_id({"sources": [{"resource": "https://x"}]}) is None
 
 
@@ -217,6 +221,37 @@ def test_files_kbforge_cannot_identify_are_left_and_listed():
         "concepts/hand/overview.md: no kbforge id in its frontmatter",
         f"concepts/lost/overview.md: holds p:42, which belongs at {N42}",
         "concepts/plain/overview.md: no kbforge id in its frontmatter",
+    ]
+
+
+@pytest.mark.parametrize("system", ["..", ".", "", " ", "../..", "a/b", "a\\b", "a\0b"])
+def test_an_id_whose_system_is_not_a_folder_name_moves_nothing(system):
+    """The id is file content, so anyone who can edit the bundle chooses it."""
+    # YAML can escape a NUL; one in the body would make the file binary.
+    concept = _concept(f"{system}:42").replace(b"\0", b"")
+    files = {P42: concept, "concepts/42/a.png": b"\x89"}
+    m = plan_migration(files)
+    assert (m.moves, m.rewrites, m.problems) == ({}, {}, [])
+    assert m.leftovers == [f"{P42}: the system in its id cannot be a folder name"]
+
+
+def test_blocked_refuses_what_would_escape_or_overwrite():
+    """Behind the id check: whatever produced the moves, these never run."""
+    moves = {
+        "concepts/1": "outside",
+        "concepts/2": "concepts/../../x",
+        "concepts/3": "/etc/x",
+        "concepts/4": "concepts/p/same",
+        "concepts/5": "concepts/p/same",
+        "concepts/6": "concepts/p/same/below",
+    }
+    assert _blocked(moves, dict.fromkeys(moves, b"")) == [
+        "concepts/1 cannot move to outside: that is outside concepts/",
+        "concepts/2 cannot move to concepts/../../x: that is outside concepts/",
+        "concepts/3 cannot move to /etc/x: that is outside concepts/",
+        "concepts/5 cannot move to concepts/p/same: concepts/4 moves there too",
+        "concepts/6 cannot move to concepts/p/same/below: concepts/p/same is a "
+        "file, not a folder",
     ]
 
 
@@ -433,3 +468,261 @@ def test_a_mention_of_a_path_that_now_holds_another_concept_is_reported():
     m = plan_migration(files)
     assert f"- {shared}\n".encode() in m.rewrites[N42]
     assert m.mentions == [f"README.md:1: [a](/{shared})"]
+
+
+# --- the command -----------------------------------------------------------
+
+
+def _git(repo: Path, *args: str) -> str:
+    env = {
+        "PATH": os.environ["PATH"],
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GIT_CONFIG_SYSTEM": "/dev/null",
+    }
+    identity = ("-c", "user.name=T", "-c", "user.email=t@example.com")
+    return subprocess.run(
+        ["git", *identity, *args],
+        cwd=repo,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+
+
+def _write(root: Path, files: dict[str, bytes]) -> None:
+    for rel, content in files.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+
+
+def _checkout(root: Path, files: dict[str, bytes]) -> Path:
+    root.mkdir(exist_ok=True)
+    _git(root, "init", "-q", "-b", "main")
+    _write(root, files)
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "bundle")
+    return root
+
+
+def _read(root: Path) -> dict[str, bytes]:
+    return {
+        str(p.relative_to(root)): p.read_bytes()
+        for p in root.rglob("*")
+        if p.is_file() and ".git" not in p.relative_to(root).parts
+    }
+
+
+def _migrate(path: Path) -> int:
+    return main(["migrate-paths", "--bundle", str(path)])
+
+
+BUNDLE = {
+    **_old("p:7"),
+    P42: _concept("p:42", [P7]),
+    "concepts/42/a.png": b"\x89PNG",
+    "README.md": b"# KB\n",
+}
+
+
+def test_the_command_moves_the_files_and_commits_nothing(tmp_path, capsys):
+    repo = _checkout(tmp_path / "kb", BUNDLE)
+    head = _git(repo, "rev-parse", "HEAD")
+    assert _migrate(repo) == 0
+    assert _read(repo) == {
+        N7: _concept("p:7"),
+        N42: _concept("p:42", [N7]),
+        "concepts/p/42/a.png": b"\x89PNG",
+        "README.md": b"# KB\n",
+    }
+    assert _git(repo, "rev-parse", "HEAD") == head
+    assert _git(repo, "diff", "--cached", "--name-only") == ""
+    assert sorted(p.name for p in (repo / "concepts").iterdir()) == ["p"]
+    out = capsys.readouterr().out
+    assert "Moved 2 concepts and 1 other file; retargeted 2 links." in out
+    assert "git reset --hard && git clean -fd" in out
+    assert "git add -A && git diff --cached -M -l0" in out
+    assert "commit this and open a request; kbforge does neither" in out
+
+
+def test_the_bundle_defaults_to_the_current_folder(tmp_path, monkeypatch):
+    monkeypatch.chdir(_checkout(tmp_path / "kb", BUNDLE))
+    assert main(["migrate-paths"]) == 0
+    assert (tmp_path / "kb" / N42).exists()
+
+
+def test_git_sees_every_concept_as_a_rename(tmp_path):
+    repo = _checkout(tmp_path / "kb", BUNDLE)
+    _migrate(repo)
+    _git(repo, "add", "-A")
+    status = _git(repo, "diff", "--cached", "-M", "-l0", "--name-status")
+    assert {line[0] for line in status.splitlines()} == {"R"}
+
+
+def test_the_printed_undo_restores_the_checkout(tmp_path):
+    repo = _checkout(tmp_path / "kb", BUNDLE)
+    _migrate(repo)
+    _git(repo, "reset", "--hard")
+    _git(repo, "clean", "-fd")
+    assert _read(repo) == BUNDLE
+
+
+def test_a_bundle_below_the_repository_root(tmp_path):
+    files = {f"knowledge/{p}": c for p, c in BUNDLE.items()}
+    outside = {"concepts/x/overview.md": _concept("p:x"), "README.md": b"top\n"}
+    repo = _checkout(tmp_path / "kb", {**files, **outside})
+    assert _migrate(repo / "knowledge") == 0
+    after = _read(repo)
+    assert f"knowledge/{N42}" in after and f"knowledge/{P42}" not in after
+    assert {p: after[p] for p in outside} == outside
+
+
+def test_a_chain_of_moves_overwrites_nothing(tmp_path):
+    shared = "concepts/notes/a/overview.md"
+    files = {
+        shared: _concept("local_files:notes/a.md"),
+        "concepts/a/overview.md": _concept("notes:a.md"),
+    }
+    repo = _checkout(tmp_path / "kb", files)
+    assert _migrate(repo) == 0
+    assert _read(repo) == {
+        "concepts/local_files/notes/a/overview.md": files[shared],
+        shared: files["concepts/a/overview.md"],
+    }
+
+
+def test_nothing_to_move(tmp_path, capsys):
+    repo = _checkout(tmp_path / "kb", {N42: _concept("p:42")})
+    assert _migrate(repo) == 0
+    assert capsys.readouterr().out == "nothing to move\n"
+
+
+def test_leftovers_exit_2_after_moving_the_rest(tmp_path, capsys):
+    hand = {"concepts/hand/overview.md": b"---\ntitle: Mine\n---\n"}
+    repo = _checkout(tmp_path / "kb", {**BUNDLE, **hand})
+    assert _migrate(repo) == 2
+    assert N42 in _read(repo)
+    out = capsys.readouterr().out
+    assert "1 file left for you to move or delete:\n" in out
+    assert "  concepts/hand/overview.md: no kbforge id in its frontmatter\n" in out
+
+
+def test_mentions_are_listed(tmp_path, capsys):
+    repo = _checkout(tmp_path / "kb", {**BUNDLE, "README.md": f"{P7}\n".encode()})
+    assert _migrate(repo) == 0
+    out = capsys.readouterr().out
+    assert "1 other reference to check by hand:\n  README.md:1: " in out
+
+
+def _not_a_repo(root):
+    _write(root, BUNDLE)
+
+
+def _modified(root):
+    (_checkout(root, BUNDLE) / "README.md").write_text("changed")
+
+
+def _untracked(root):
+    (_checkout(root, BUNDLE) / "concepts" / "new.txt").write_text("x")
+
+
+def _missing(root):
+    pass
+
+
+def _taken(root):
+    _checkout(root, {**BUNDLE, N42: _concept("other:thing")})
+
+
+def _into_an_ignored_folder(root):
+    _checkout(root, {**BUNDLE, ".gitignore": b"p/\n"})
+
+
+def _no_concepts(root):
+    _checkout(root, {"knowledge/" + P42: _concept("p:42")})
+
+
+def _through_a_symlink(root):
+    _checkout(root, BUNDLE)
+    (root.parent / "elsewhere").mkdir()
+    (root / "concepts" / "p").symlink_to(root.parent / "elsewhere")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "link")
+
+
+def _not_checked_out(root):
+    _checkout(root, BUNDLE)
+    _git(root, "update-index", "--skip-worktree", P7)
+    (root / P7).unlink()
+
+
+def _taken_by_an_ignored_file(root):
+    _checkout(root, {**BUNDLE, ".gitignore": b"concepts/p/\n"})
+    _write(root, {N42: b"mine, and not in git"})
+
+
+@pytest.mark.parametrize(
+    "prepare, why",
+    [
+        (_not_a_repo, "is not in a git checkout"),
+        (_modified, "has uncommitted changes"),
+        (_untracked, "has uncommitted changes"),
+        (_missing, "is not a folder"),
+        (_taken, "another file is there and is not moving"),
+        (_taken_by_an_ignored_file, "a file git does not track is there"),
+        (_into_an_ignored_folder, f"git ignores {N42}"),
+        (_no_concepts, "has no concepts/ folder"),
+        (_through_a_symlink, "concepts/p is a file, not a folder"),
+        (_not_checked_out, f"{P7} is in git but not in this checkout"),
+    ],
+)
+def test_a_refusal_writes_nothing(tmp_path, capsys, prepare, why):
+    root = tmp_path / "kb"
+    prepare(root)
+    before = _read(root)
+    assert _migrate(root) == 1
+    assert _read(root) == before
+    out = capsys.readouterr().out
+    assert out.startswith("Refused, nothing was changed:\n") and why in out
+
+
+def test_an_ignored_file_does_not_stop_the_move_and_stays(tmp_path):
+    repo = _checkout(tmp_path / "kb", {**BUNDLE, ".gitignore": b".DS_Store\n"})
+    (repo / "concepts" / "42" / ".DS_Store").write_bytes(b"x")
+    assert _migrate(repo) == 0
+    after = _read(repo)
+    assert N42 in after and "concepts/42/.DS_Store" in after
+
+
+def test_a_symlink_is_left_and_listed(tmp_path, capsys):
+    repo = _checkout(tmp_path / "kb", BUNDLE)
+    (repo / "concepts" / "42" / "link.md").symlink_to("overview.md")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "link")
+    assert _migrate(repo) == 2
+    assert "concepts/42/link.md: not a regular file" in capsys.readouterr().out
+
+
+def test_a_non_ascii_path_moves(tmp_path):
+    old, new = legacy_concept_path("p:größe"), concept_path("p:größe")
+    repo = _checkout(tmp_path / "kb", {old: _concept("p:größe")})
+    assert _migrate(repo) == 0
+    assert (repo / new).exists() and not (repo / old).exists()
+
+
+def test_a_failure_partway_says_how_to_restore(tmp_path, monkeypatch, capsys):
+    repo = _checkout(tmp_path / "kb", BUNDLE)
+
+    def full(self, data):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Path, "write_bytes", full)
+    assert _migrate(repo) == 1
+    monkeypatch.undo()
+    out = capsys.readouterr().out
+    assert "Stopped partway: disk full" in out
+    assert "git reset --hard && git clean -fd" in out
+    _git(repo, "reset", "--hard")
+    _git(repo, "clean", "-fd")
+    assert _read(repo) == BUNDLE
