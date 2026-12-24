@@ -1702,9 +1702,9 @@ gone or its credentials unset.
 
 **`reset NAME`** forgets one source: its cursor and chunk slots, any slot an
 earlier config left behind for the same systems (a watermark that outlived its
-documents would skip them for good), the mirror documents of its systems with their `_grounding/`, `_links/`, `_described/` and
-`_first_seen/` entries, and its `sources.json` entry. It never contacts the
-forge. Its systems come from `sources.json`, else from the cursor's stamped
+documents would skip them for good), the mirror documents of its systems with
+their `_grounding/`, `_links/`, `_described/` and `_first_seen/` entries, and its
+`sources.json` entry. It never contacts the forge. Its systems come from `sources.json`, else from the cursor's stamped
 `systems` and the chunk record's admitted ids; if neither knows, the slots go
 and the mirror is left as is. It must never remove what another source owns.
 Stale names own nothing, as above. A source still in the file owns the systems
