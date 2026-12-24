@@ -575,7 +575,9 @@ def test_a_reset_source_ignores_a_pre_instance_keying_cursor(at, capsys):
     assert main(["run"]) == 0
     state = at / ".kbforge" / "state"
     [keyed] = state.glob("cursor-git_commits-*.json")
-    (state / "cursor-git_commits.json").write_bytes(keyed.read_bytes())
+    old = Cursor.model_validate_json(keyed.read_text("utf-8"))
+    old.systems = []  # as written then: no stamp says whose it is
+    (state / "cursor-git_commits.json").write_text(old.model_dump_json(), "utf-8")
 
     assert main(["reset", "c", "--yes"]) == 0
     assert main(["run"]) == 0
@@ -598,3 +600,25 @@ def test_reset_removes_every_cursor_into_the_documents_it_removes(at, capsys):
     _project(at, {"c": C})
     assert main(["run"]) == 0
     assert len(_mirror_ids(at)) == 3
+
+
+def test_reset_removes_an_earlier_configs_chunk_record(at, capsys):
+    """Its admitted ids are the only sign of whose it is, and `redo` would roll
+    the forgotten documents back into the mirror from it."""
+    _docs(at, "a")
+    _project(at, {"h": A})
+    assert main(["run"]) == 0
+    state = at / ".kbforge" / "state"
+    for name, doc_id in (("mine", "local_files:a.md"), ("other", "wiki:a")):
+        write_record(
+            state / f"chunk-local_files-{name}.json",
+            ChunkRecord(
+                branch_hints=[],
+                pending=True,
+                admitted=[doc_id],
+                mirror={},
+                cursor=None,
+            ),
+        )
+    assert main(["reset", "h", "--yes"]) == 0
+    assert [p.name for p in state.glob("chunk-*")] == ["chunk-local_files-other.json"]

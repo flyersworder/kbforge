@@ -428,7 +428,6 @@ def _hint(
                 f"system '{system}'. Run `kbforge reset {stale}` to forget its "
                 "documents."
                 for stale, entry in entries.items()
-                if stale not in project.sources
                 for system in entry.systems
                 if system not in _owners(project, entries, "")
                 and re.search(rf"(^| and ){re.escape(system)}:", f.message)

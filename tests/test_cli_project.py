@@ -1462,3 +1462,33 @@ def test_moving_to_another_connector_and_system_is_refused(at, monkeypatch, caps
     _project(at, {"h": {"connector": "sys", "config": config}})
     assert main(["run"]) == 1
     assert any("[source-system-changed] x:" in line for line in _lines(capsys))
+
+
+def test_a_collision_between_current_sources_names_no_stale_one(at, capsys):
+    _docs(at, "old", "z")
+    _docs(at, "one", "a")
+    _docs(at, "two", "a")
+    _project(at, {"gone": _local("./old", system="archive")})
+    assert main(["run"]) == 0
+    _project(
+        at,
+        {"a": _local("./one", system="one"), "b": _local("./two", system="two")},
+    )
+    capsys.readouterr()
+    assert main(["run"]) == 1
+    out = _lines(capsys)
+    assert any("[bundle-path-collision]" in line for line in out)
+    assert not any("hint:" in line for line in out)
+
+
+def test_a_source_that_never_fetched_anything_records_its_new_config(at, capsys):
+    """No systems to protect, so nothing keeps the old config on record and the
+    config-changed note prints once, not on every run."""
+    (at / "docs").mkdir()
+    _project(at, {"h": _local("./docs")})
+    assert main(["run"]) == 0
+    _project(at, {"h": _local("./docs", system="handbook")})
+    assert main(["run"]) == 0
+    assert f"h  {NOTE}" in _lines(capsys)
+    assert main(["run"]) == 0
+    assert f"h  {NOTE}" not in _lines(capsys)
