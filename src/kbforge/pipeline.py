@@ -5,6 +5,8 @@ runs the same body as `run()` and stops before synthesis."""
 from __future__ import annotations
 
 import json
+import posixpath
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from hashlib import sha256
@@ -61,6 +63,7 @@ from kbforge.models import (
 )
 from kbforge.publishers._http import TreeListingTruncatedError
 from kbforge.related import with_related
+from kbforge.retired import Retired, removable
 from kbforge.synthesize import (
     GroundingSynthesizer,
     StubSynthesizer,
@@ -115,6 +118,10 @@ class Published:
     systems: frozenset[str] = field(default=frozenset(), compare=False)
     notes: list[str] = field(default_factory=list, compare=False)
     """For the operator, and already in the review request."""
+    retired: list[str] = field(default_factory=list, compare=False)
+    """doc_ids of a system this source gave up, whose concepts are removed."""
+    pending: bool = False
+    """More follows in later chunks, removals of `retired` documents included."""
 
 
 @dataclass(frozen=True)
@@ -141,6 +148,7 @@ class Planned:
     deferred: int  # backlog + deferred grounding drift + deferred link drift
     systems: frozenset[str]
     notes: list[str] = field(default_factory=list, compare=False)
+    retired: list[str] = field(default_factory=list, compare=False)
 
 
 class ConfigError(RuntimeError):
@@ -358,6 +366,7 @@ def run(
     foreign_systems: frozenset[str] = frozenset(),
     owners: Mapping[str, str] | None = None,
     previous_systems: frozenset[str] = frozenset(),
+    retired: Sequence[Retired] = (),
 ) -> NoOp | Aborted | Published | Waiting:
     synthesizer = synthesizer or StubSynthesizer()
     outcome = _run(
@@ -374,6 +383,7 @@ def run(
         foreign_systems=foreign_systems,
         owners=owners,
         previous_systems=previous_systems,
+        retired=retired,
         grounds=getattr(synthesizer, "grounds", False),
         until_synthesis=False,
         check_open_requests=True,
@@ -397,6 +407,7 @@ def plan(
     foreign_systems: frozenset[str] = frozenset(),
     owners: Mapping[str, str] | None = None,
     previous_systems: frozenset[str] = frozenset(),
+    retired: Sequence[Retired] = (),
     check_open_requests: bool = True,
 ) -> NoOp | Aborted | Waiting | Planned:
     """What `run()` would do now: `run()`'s own body, stopped before synthesis
@@ -420,6 +431,7 @@ def plan(
         foreign_systems=foreign_systems,
         owners=owners,
         previous_systems=previous_systems,
+        retired=retired,
         grounds=grounds,
         until_synthesis=True,
         check_open_requests=check_open_requests,
@@ -443,6 +455,7 @@ def _run(
     foreign_systems: frozenset[str],
     owners: Mapping[str, str] | None,
     previous_systems: frozenset[str],
+    retired: Sequence[Retired],
     grounds: bool,
     until_synthesis: bool,
     check_open_requests: bool,
@@ -877,6 +890,12 @@ def _run(
     # backlog and the tombstones, not just what this chunk renders.
     layout_notes: list[str] = []
     unchecked: list[str] = []
+    published: frozenset[str] | None = None
+    # Concepts of a system this source gave up (§7.5). Never what makes a run
+    # publish: they go with the next request, and under chunked review with the
+    # last one, so none disappears before its replacement has been proposed.
+    live = by_id.keys() | {d.doc_id for d in docs}
+    given_up = removable(retired, reported_systems, live)
     if check_open_requests:
         leading = [d.doc_id for d in synth_docs] or list(changeset.removed)
         hint = sync_branch(leading[0].partition(":")[0] if leading else "source")
@@ -886,6 +905,7 @@ def _run(
         else:
             ours = {d.doc_id for d in docs}
             ours |= {d.doc_id for d in mirror_docs if d.anchor.system in systems}
+            ours |= set(given_up)
             layout = check_layout(ours, ours | by_id.keys(), published)
             if layout.unmoved:
                 return Aborted(failures=_unmoved_failures(layout.unmoved))
@@ -894,6 +914,15 @@ def _run(
                 "still published; delete it"
                 for i in layout.duplicated
             ]
+
+    pending = bool(backlog or deferred_drift or deferred_link_drift)
+    kept = {posixpath.normpath(concept_path(i)) for i in live}
+    leaving = {
+        doc_id: path
+        for doc_id in ([] if pending else given_up)
+        if (path := posixpath.normpath(concept_path(doc_id))) not in kept
+        and (not published or path in published)
+    }
 
     if until_synthesis:
         return Planned(
@@ -906,6 +935,7 @@ def _run(
             deferred=len(backlog) + len(deferred_drift) + len(deferred_link_drift),
             systems=reported_systems,
             notes=unchecked,
+            retired=sorted(leaving),
         )
 
     grounding_map: dict[str, list[CanonicalDocument]] = {}
@@ -945,7 +975,17 @@ def _run(
 
     # Assigned here, never taken from the synthesizer: deletion is structure,
     # not prose, so an LLM synthesizer cannot delete a file it dislikes.
-    proposal.files_removed = sorted(concept_path(d) for d in changeset.removed)
+    proposal.files_removed = sorted(
+        {concept_path(d) for d in changeset.removed} | set(leaving.values())
+    )
+    proposal.summary.claims_removed = sorted(
+        {*proposal.summary.claims_removed, *leaving.values()}
+    )
+    for system, n in sorted(Counter(i.partition(":")[0] for i in leaving).items()):
+        proposal.summary.grounding_notes.append(
+            f"system '{system}' was given up by this source: {n} "
+            f"concept{'' if n == 1 else 's'} removed"
+        )
 
     # A referrer is in change.files but in none of claims_added/modified/removed,
     # so without this the reviewer sees a file in the diff that the body never
@@ -1019,7 +1059,6 @@ def _run(
         },
     )
 
-    pending = bool(backlog or deferred_drift or deferred_link_drift)
     if pending:
         carried = len(changed) + len(drift) + len(link_drift)
         waiting = len(backlog) + len(deferred_drift) + len(deferred_link_drift)
@@ -1136,7 +1175,13 @@ def _run(
         # An unchunked publish supersedes any record an earlier chunked run
         # left: redo would otherwise roll back to a state this run overwrote.
         _chunk_slot(state_path, info.name, config).unlink(missing_ok=True)
-    return Published(url=url, systems=reported_systems, notes=unchecked)
+    return Published(
+        url=url,
+        systems=reported_systems,
+        notes=unchecked,
+        retired=sorted(leaving),
+        pending=pending,
+    )
 
 
 def redo(

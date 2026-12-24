@@ -1312,8 +1312,9 @@ MOVED = (
     "where nothing would update or remove them"
 )
 MOVED_HINT = (
-    "h  hint: put the old system back, or run `kbforge reset h` and then run "
-    "again to propose its documents under the new one."
+    "h  hint: put the old system back; or merge any open request of this source, "
+    "run `kbforge reset h` and then run again: that request adds its documents "
+    "under the new system and removes the old concepts."
 )
 
 

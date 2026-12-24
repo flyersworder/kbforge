@@ -65,6 +65,14 @@ from kbforge.reset import (
     state_slots,
     systems_for,
 )
+from kbforge.retired import (
+    Retired,
+    after_run,
+    read_retired,
+    reopen,
+    retire,
+    write_retired,
+)
 from kbforge.sources_record import SourceEntry, read_sources, write_sources
 from kbforge.synthesize import Synthesizer
 
@@ -354,6 +362,15 @@ def _load(
     return sources, entries
 
 
+def _read_retired(state: Path) -> dict[str, list[Retired]] | None:
+    """None, after saying why, if the record cannot be read."""
+    try:
+        return read_retired(state)
+    except (OSError, ValueError) as exc:
+        print(f"{state / 'retired.json'}: {exc}")
+        return None
+
+
 def _owners(
     project: Project, entries: dict[str, SourceEntry], name: str
 ) -> dict[str, str]:
@@ -399,8 +416,10 @@ def _hint(
     for f in result.failures:
         if f.law == "source-system-changed":
             hints.append(
-                f"hint: put the old system back, or run `kbforge reset {name}` and "
-                "then run again to propose its documents under the new one."
+                "hint: put the old system back; or merge any open request of this "
+                f"source, run `kbforge reset {name}` and then run again: that "
+                "request adds its documents under the new system and removes the "
+                "old concepts."
             )
         elif f.law == "source-ownership":
             hints.append(OWNERSHIP_HINT)
@@ -496,6 +515,9 @@ def _plan_sources(project: Project, names: list[str]) -> int:
     if isinstance(loaded, int):
         return loaded
     sources, entries = loaded
+    retired = _read_retired(project.state())
+    if retired is None:
+        return 2
     # The records run would have written by each source's turn, in memory
     # only: plan never writes sources.json. Replacing an earlier source's
     # record (not just adding to it) is what lets a system it gave up go to a
@@ -529,6 +551,7 @@ def _plan_sources(project: Project, names: list[str]) -> int:
                 foreign_systems=frozenset(owners),
                 owners=owners,
                 previous_systems=_previous_systems(rs, planned.get(rs.name)),
+                retired=retired.get(rs.name, []),
                 check_open_requests=not rs.publisher_problems,
             ),
             rs.connector_name,
@@ -565,6 +588,7 @@ def _planned_lines(p: Planned) -> list[str]:
         ("+", p.added, "added"),
         ("~", p.modified, "modified"),
         ("-", p.removed, "removed"),
+        ("-", p.retired, "removed with its old system"),
         ("↻", p.grounding_drift, "grounding drift"),
         ("↻", p.link_drift, "link drift"),
         ("↻", p.rebuilt, "rebuilt for links"),
@@ -572,7 +596,10 @@ def _planned_lines(p: Planned) -> list[str]:
         fresh = [doc_id for doc_id in sorted(set(ids)) if doc_id not in seen]
         seen.update(fresh)
         kinds.append((mark, fresh, what))
-    added, modified, removed, grounding, linked, rebuilt = (k[1] for k in kinds)
+    added, modified, deleted, retired, grounding, linked, rebuilt = (
+        k[1] for k in kinds
+    )
+    removed = deleted + retired
     drifted = len(grounding) + len(linked)
     proposed = len(added) + len(modified) + drifted + len(rebuilt)
     # A removal is part of the proposal too (the request deletes the
@@ -599,6 +626,9 @@ def _run_sources(project: Project, names: list[str]) -> int:
     if isinstance(loaded, int):
         return loaded
     sources, entries = loaded
+    retired = _read_retired(project.state())
+    if retired is None:
+        return 2
     for line in _stale_notes(project, entries):
         print(line)
 
@@ -647,6 +677,7 @@ def _run_sources(project: Project, names: list[str]) -> int:
                 foreign_systems=foreign,
                 owners=owners,
                 previous_systems=_previous_systems(rs, entries.get(rs.name)),
+                retired=retired.get(rs.name, []),
             ),
             rs.connector_name,
         )
@@ -659,6 +690,13 @@ def _run_sources(project: Project, names: list[str]) -> int:
         if isinstance(result, (NoOp, Published)):
             entries[rs.name] = _record(rs, entries, result)
             write_sources(project.state(), entries)
+            if rs.name in retired:
+                retired[rs.name] = after_run(
+                    retired[rs.name],
+                    result.systems,
+                    removed=isinstance(result, Published) and not result.pending,
+                )
+                write_retired(project.state(), retired)
     return code
 
 
@@ -795,6 +833,9 @@ def _redo(project: Project, name: str) -> int:
     if rs.publisher_problems:
         print(*(f"{rs.name}: {p}" for p in rs.publisher_problems), sep="\n")
         return 2
+    retired = _read_retired(project.state())
+    if retired is None:
+        return 2
     outcome = execute(
         lambda: redo(
             rs.connector,
@@ -806,6 +847,10 @@ def _redo(project: Project, name: str) -> int:
         ),
         rs.connector_name,
     )
+    if outcome.code == 0 and rs.name in retired:
+        # The last chunk carried the removals too, so they are to do again.
+        retired[rs.name] = reopen(retired[rs.name])
+        write_retired(project.state(), retired)
     for line in outcome.lines:
         print(f"{rs.name}  {line}")
     return outcome.code
@@ -824,6 +869,9 @@ def _reset(project: Project, name: str, *, yes: bool) -> int:
         entries = read_sources(state)
     except (OSError, ValueError) as exc:
         print(f"{state / 'sources.json'}: {exc}")
+        return 2
+    retired = _read_retired(state)
+    if retired is None:
         return 2
     spec = project.sources.get(name)
     entry = entries.get(name)
@@ -928,6 +976,11 @@ def _reset(project: Project, name: str, *, yes: bool) -> int:
             print("Reset cancelled.")
             return 0
 
+    # First: an interrupted reset must not forget documents it has not recorded.
+    # A source no longer in the file has no later run to remove them.
+    kept = retire(retired.get(name, []), systems, rp.doc_ids) if spec else []
+    if kept != retired.get(name, []):
+        write_retired(state, {**retired, name: kept})
     apply_reset(mirror, rp)
     if entry is not None:
         # Last: an interrupted reset keeps the entry that names its systems.
@@ -937,6 +990,12 @@ def _reset(project: Project, name: str, *, yes: bool) -> int:
         f"{name}: removed {len(rp.doc_ids)} mirror document(s) and "
         f"{len(rp.state_files)} state file(s)"
     )
+    if spec is None:
+        for system in sorted({i.partition(":")[0] for i in rp.doc_ids}):
+            print(
+                f"{name}: concepts/{system}/ stays in the bundle: delete that "
+                "folder in the bundle repository"
+            )
     return 0
 
 
