@@ -168,7 +168,8 @@ to be moved once. Until then, any run with something to publish refuses with
    ```
 
    It calls no model and commits nothing. It lists what it leaves to you: files it
-   could not identify (exit 2), and mentions of old paths in your own text.
+   could not identify (exit 2), and mentions of old paths in your own text. After
+   moving files by hand, commit and run it again to update the links to them.
 4. **Regenerate `index.md`** with `okfquery index`, if the bundle's CI does not.
 
 Links from outside the bundle to a concept's old path will break.

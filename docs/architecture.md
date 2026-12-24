@@ -868,12 +868,14 @@ ever update or remove those files, so new paths must not appear beside them:
   systems, tombstones and backlog included, has a file at its old path and none
   at its new one, the run aborts with `[old-bundle-paths]`: after the no-op
   gates, so a no-op stays free, and before synthesis, so a refusal costs no
-  tokens. An old path that is another known document's new path does not count.
+  tokens. An old path that is another known document's new path does not count;
+  known includes what a reset source just forgot.
   It is asked every time and nothing is recorded, because a stored "already
   migrated" would outlive a dry run, a mistyped branch or a reverted migration.
   There is no override: the message names both paths, so a file can always be
   moved by hand. If both paths are published the run continues, since it updates
-  the right file, and the review note names the copy to delete. If the publisher
+  the right file, and the review note names the probable old copy and how to tell
+  whose it is. If the publisher
   cannot answer (no hook, a tree too large to list) the run also continues, and
   the review note and stderr say the check did not happen: refusing would stop
   every third-party publisher, new projects included.
@@ -886,7 +888,10 @@ ever update or remove those files, so new paths must not appear beside them:
   the command on the same commit reproduces it. Any other mention of an old path
   is listed, never edited. It is all or nothing, and commits nothing. Ids are
   file content, so a destination outside `concepts/`, through a link, under a
-  name git reserves or already in use refuses the whole move.
+  name git reserves or already in use refuses the whole move. On a file system
+  that ignores case, so do two folders whose names differ only by case; emptied
+  folders go before new ones are made, or an old `Handbook/` would take in all of
+  system `handbook`. A rerun repairs links to files that were moved by hand.
 
 One release moved every project. A layout setting would have made every law, link
 and companion support two layouts for good. Regenerating at the new paths costs a
@@ -1707,9 +1712,10 @@ their paths in `files_removed`, with a review note.
   means the reset was an ordinary one, and the record is dropped; an empty fetch
   settles nothing. An id that is live in the mirror belongs to whoever has the
   system now, and is left alone.
-- The removals never cause a request by themselves, and under chunked review they
-  go with the last chunk, so no concept disappears before its replacement has
-  been proposed.
+- The removals never cause a request by themselves. Under chunked review they go
+  with the last chunk, and after an incomplete fetch they wait for a complete one,
+  with a review note, so no concept disappears before its replacement has been
+  proposed.
 - A published record is marked settled, not deleted: if that request is closed
   unmerged, `reset` or `redo` opens it again along with everything else.
 

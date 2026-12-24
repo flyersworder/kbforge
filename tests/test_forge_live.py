@@ -135,7 +135,16 @@ def _gh_open_prs(repo: str, branch: str) -> list[dict]:
 
 
 def _gh_merge(repo: str, number: int) -> None:
-    _cli("gh", "pr", "merge", str(number), "--squash", "--repo", repo)
+    """GitHub refuses a merge while it is still catching up with an earlier one
+    into the same base, and asks to be tried again."""
+    for attempt in range(5):
+        try:
+            _cli("gh", "pr", "merge", str(number), "--squash", "--repo", repo)
+            return
+        except AssertionError as exc:
+            if "Base branch was modified" not in str(exc) or attempt == 4:
+                raise
+            time.sleep(3)
 
 
 def _gh_tree(repo: str, ref: str) -> set[str]:
