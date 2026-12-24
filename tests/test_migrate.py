@@ -651,6 +651,12 @@ def _through_a_symlink(root):
     _git(root, "commit", "-qm", "link")
 
 
+def _through_an_ignored_symlink(root):
+    _checkout(root, {**BUNDLE, ".gitignore": b"/concepts/p\n"})
+    (root.parent / "elsewhere").mkdir()
+    (root / "concepts" / "p").symlink_to(root.parent / "elsewhere")
+
+
 def _not_checked_out(root):
     _checkout(root, BUNDLE)
     _git(root, "update-index", "--skip-worktree", P7)
@@ -674,6 +680,7 @@ def _taken_by_an_ignored_file(root):
         (_into_an_ignored_folder, f"git ignores {N42}"),
         (_no_concepts, "has no concepts/ folder"),
         (_through_a_symlink, "concepts/p is a file, not a folder"),
+        (_through_an_ignored_symlink, "concepts/p is not a plain folder"),
         (_not_checked_out, f"{P7} is in git but not in this checkout"),
     ],
 )
@@ -702,6 +709,7 @@ def test_a_symlink_is_left_and_listed(tmp_path, capsys):
     _git(repo, "commit", "-qm", "link")
     assert _migrate(repo) == 2
     assert "concepts/42/link.md: not a regular file" in capsys.readouterr().out
+    assert (repo / "concepts" / "42" / "link.md").is_symlink()
 
 
 def test_a_non_ascii_path_moves(tmp_path):
